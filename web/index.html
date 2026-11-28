@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f5f7">
+  <title>公众号编辑器</title>
+  <link rel="stylesheet" href="/editor.css">
+  <script src="/editor.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M3.5 5.5c3.1-.8 5.6-.4 8.5 1.6 2.9-2 5.4-2.4 8.5-1.6v13c-3-.7-5.7-.4-8.5 1.7-2.8-2.1-5.5-2.4-8.5-1.7zM12 7v13"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l4.3-.9L20 7.5a2 2 0 0 0 0-2.9L18.5 3a2 2 0 0 0-2.9 0L4.9 15.7z"/></symbol>
+    <symbol id="i-style" viewBox="0 0 24 24"><path d="m3 8 9-4.5L21 8l-9 4.5zM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m3 16 4.5-4.5 3 3L15 10l6 6"/><circle cx="8" cy="8.5" r="1"/></symbol>
+    <symbol id="i-layout" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.7"/><path d="M10 18.5h4"/></symbol>
+    <symbol id="i-desktop" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h4"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m3 10 17.5-6.5L14 21l-3.1-7.9zM11 13l9.5-9.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4m-3-12-2 16"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.4 6.5M20 4v7h-7"/></symbol>
+  </svg>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="wordmark"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>公众号编辑器</div>
+      <span class="header-rule" aria-hidden="true"></span>
+      <button id="library-open" class="header-link"><svg><use href="#i-book"/></svg>文稿库</button>
+      <button id="desktop-account" class="header-link header-account" title="公众号设置"><span class="account-avatar" data-account-avatar></span><span class="header-account-name" data-account-name>公众号设置</span><span class="chevron" aria-hidden="true"></span></button>
+      <div class="header-actions">
+        <span id="save-state" class="save-state" role="status">正在加载</span>
+        <button id="save" class="button soft" title="保存并更新预览（⌘/Ctrl + S）">保存文稿</button>
+        <button id="publish-open" class="button primary"><svg><use href="#i-send"/></svg>同步与发表</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace" id="workspace">
+    <div class="mobile-switch switch" aria-label="工作区视图">
+      <button id="mobile-edit" aria-pressed="true">编辑</button>
+      <button id="mobile-preview" aria-pressed="false">预览</button>
+    </div>
+    <div class="columns">
+      <section class="editor panel" aria-label="文稿编辑">
+        <nav class="editor-tabs" aria-label="编辑工具">
+          <button data-tab="write" aria-pressed="true"><svg><use href="#i-edit"/></svg>写作</button>
+          <button data-tab="styles" aria-pressed="false"><svg><use href="#i-style"/></svg>模板与组件</button>
+          <button data-tab="assets" aria-pressed="false"><svg><use href="#i-image"/></svg>图片</button>
+        </nav>
+        <div id="conflict" class="notice" hidden><strong>这篇文稿已在别处更新</strong><p>编辑框保留了你的修改，可以另存一份，或载入已保存的版本。</p><div class="button-row"><button class="button" id="save-copy">另存为新稿</button><button class="button" id="reload-article">载入最新版</button></div></div>
+        <div id="write-pane" class="tab-pane write-pane">
+          <div class="article-heading">
+            <button id="cover-open" class="cover-shortcut" title="选择封面与调整取景"><span class="cover-thumb"><svg aria-hidden="true"><use href="#i-image"/></svg><img id="cover-thumb" alt="" hidden></span><span id="cover-caption">添加封面</span></button>
+            <label class="sr" for="title">文章标题</label>
+            <input class="article-title" id="title" placeholder="输入文章标题" autocomplete="off">
+            <div class="article-meta"><label for="author">作者</label><input id="author" placeholder="填写署名" autocomplete="off"><span class="meta-divider"></span><button id="details-toggle" aria-expanded="false" aria-controls="details">文章设置<span class="chevron"></span></button></div>
+            <div id="details" class="details" hidden><label for="digest">文章摘要</label><textarea id="digest" rows="2" placeholder="填写文章在公众号消息列表中显示的摘要"></textarea><label for="sourceUrl">阅读原文链接</label><input id="sourceUrl" type="url" placeholder="https://"><label for="comments">留言设置</label><select id="comments"><option value="">关闭留言</option><option value="all">所有人可留言</option><option value="fans">仅粉丝可留言</option></select></div>
+          </div>
+          <div class="text-toolbar" role="group" aria-label="正文排版工具">
+            <div class="tool-strip tool-inserts">
+              <div class="tool-cluster" role="group" aria-label="插入内容">
+                <button id="asset-picker" aria-label="插入图片" title="插入图片"><svg aria-hidden="true"><use href="#i-image"/></svg>图片</button>
+                <button data-format="link" aria-label="插入超链接" title="插入超链接"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 13 4-4m-6 6-1 1a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m2 2 1-1a3.5 3.5 0 0 1 5 5l-4 4a3.5 3.5 0 0 1-5 0"/></svg>链接</button>
+                <button id="effects-open" aria-label="插入排版特效" title="插入排版特效"><svg aria-hidden="true"><use href="#i-layout"/></svg>特效</button>
+                <button data-menu="insert" aria-label="更多插入工具" title="更多插入工具" aria-haspopup="menu" aria-expanded="false" aria-controls="format-popover"><svg aria-hidden="true"><use href="#i-plus"/></svg>插入<span class="tool-caret" aria-hidden="true"></span></button>
+              </div>
+              <div class="tool-cluster" role="group" aria-label="编辑历史">
+                <button data-history="undo" aria-label="撤销" title="撤销"><svg viewBox="0 1 24 24" aria-hidden="true"><path d="M8 5 3 10l5 5M4 10h9a6 6 0 0 1 0 12"/></svg></button>
+                <button data-history="redo" aria-label="重做" title="重做"><svg viewBox="0 1 24 24" aria-hidden="true"><path d="m16 5 5 5-5 5m4-5h-9a6 6 0 0 0 0 12"/></svg></button>
+              </div>
+            </div>
+            <div class="tool-strip tool-styles">
+              <div class="tool-cluster" role="group" aria-label="段落与字号">
+                <button data-menu="paragraph" aria-label="段落样式" title="段落样式" aria-haspopup="menu" aria-expanded="false" aria-controls="format-popover">段落<span class="tool-caret" aria-hidden="true"></span></button>
+                <button data-menu="size" aria-label="字号" title="字号" aria-haspopup="menu" aria-expanded="false" aria-controls="format-popover">字号<span class="tool-caret" aria-hidden="true"></span></button>
+              </div>
+              <div class="tool-cluster" role="group" aria-label="文字格式">
+                <button data-format="bold" aria-label="加粗" title="加粗"><b>B</b></button>
+                <button data-format="italic" aria-label="斜体" title="斜体"><i>I</i></button>
+                <button data-format="underline" aria-label="下划线" title="下划线"><u>U</u></button>
+                <button data-format="strike" aria-label="删除线" title="删除线"><s>S</s></button>
+              </div>
+              <div class="tool-cluster" role="group" aria-label="颜色">
+                <button data-menu="color" aria-label="文字颜色" title="文字颜色" aria-haspopup="menu" aria-expanded="false" aria-controls="format-popover"><span class="type-ink" aria-hidden="true">A</span><span class="tool-caret" aria-hidden="true"></span></button>
+                <button data-menu="bg" aria-label="文字底色" title="文字底色" aria-haspopup="menu" aria-expanded="false" aria-controls="format-popover"><svg class="type-highlight" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 3 6 6-9 9H6v-5Zm-7 15-3 2h6m2-14 6 6"/></svg><span class="tool-caret" aria-hidden="true"></span></button>
+              </div>
+              <div class="tool-cluster" role="group" aria-label="段落排版">
+                <button data-menu="align" aria-label="段落对齐" title="段落对齐" aria-haspopup="menu" aria-expanded="false" aria-controls="format-popover"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 10h12M3 15h18M3 20h12"/></svg><span class="tool-caret" aria-hidden="true"></span></button>
+                <button data-menu="list" aria-label="列表" title="列表" aria-haspopup="menu" aria-expanded="false" aria-controls="format-popover"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></svg><span class="tool-caret" aria-hidden="true"></span></button>
+              </div>
+            </div>
+          </div>
+          <label class="sr" for="markdown">正文 Markdown</label>
+          <textarea id="markdown" class="body-input" spellcheck="false" placeholder="从这里开始写正文，或粘贴已有的 Markdown 稿件…"></textarea>
+          <div class="editor-foot"><span id="count">0 字</span><span>Markdown</span></div>
+        </div>
+        <div id="styles-pane" class="tab-pane settings-pane" hidden>
+          <h2>排版库</h2>
+          <div class="catalog-switch switch" aria-label="排版库分类"><button type="button" data-catalog-kind="themes" aria-pressed="true">整篇模板</button><button type="button" data-catalog-kind="elements" aria-pressed="false">正文组件</button></div>
+          <div id="theme-list" class="theme-list" aria-label="选择整篇模板"></div>
+          <div id="catalog-effects" class="effect-list" aria-label="选择正文组件" hidden></div>
+          <div class="settings-pair" id="catalog-type"><label>正文字体<select id="font"></select></label><label>段落排版<select id="layout"></select></label></div>
+          <button class="button soft" id="style-preview"><svg><use href="#i-refresh"/></svg>保存并预览</button>
+        </div>
+        <div id="assets-pane" class="tab-pane settings-pane" hidden>
+          <div class="pane-title"><h2>文稿图片</h2><button id="upload" class="button soft"><svg><use href="#i-upload"/></svg>上传图片</button></div>
+          <input type="file" id="file" accept="image/png,image/jpeg" multiple hidden>
+          <p class="helper">支持 JPG 和 PNG。上传后可插入正文或设为封面。</p>
+          <div id="assets-list" class="assets-list"></div>
+        </div>
+      </section>
+      <section class="preview panel" aria-label="阅读预览">
+        <div class="preview-head"><h2>阅读预览</h2><div class="switch device-switch" aria-label="预览宽度"><button id="phone" aria-pressed="true" title="手机宽度"><svg><use href="#i-phone"/></svg>手机</button><button id="desktop" aria-pressed="false" title="桌面宽度"><svg><use href="#i-desktop"/></svg>桌面</button></div></div>
+        <div class="preview-stage" id="preview-stage">
+          <div class="preview-sheet" id="preview-sheet">
+            <div id="preview-empty" class="empty-preview">
+              <div class="paper-stack" aria-hidden="true"><div class="paper-back"></div><div class="paper-front"><i></i><b></b><b></b><b></b><em></em></div></div>
+              <strong>文稿预览</strong><p>输入正文后，在这里查看文章排版。</p>
+            </div>
+            <article id="preview-article" hidden><h1 id="render-title"></h1><p id="render-author"></p><div id="render-body"></div></article>
+          </div>
+        </div>
+        <div class="preview-foot"><span id="preview-state" class="preview-state">暂无预览</span><div class="copy-actions"><button id="copy-title"><svg><use href="#i-copy"/></svg>复制标题</button><button id="copy-body"><svg><use href="#i-copy"/></svg>复制正文</button></div></div>
+      </section>
+    </div>
+    <footer class="app-foot"><span><i></i>本地工作区</span><a href="/ai-guide" target="_blank" rel="noopener"><svg><use href="#i-code"/></svg>AI 接口 ↗</a></footer>
+  </main>
+
+  <dialog id="cover-dialog" aria-labelledby="cover-heading">
+    <div class="dialog-head"><h2 id="cover-heading">文章封面</h2><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-body">
+      <div class="cover-source"><label for="cover">文稿图片</label><select id="cover"><option value="">未选择封面</option></select><button id="cover-upload" class="button soft"><svg><use href="#i-upload"/></svg>上传封面</button><input type="file" id="cover-file" accept="image/png,image/jpeg" hidden></div>
+      <div id="cover-crops" hidden>
+        <div class="cover-crop-grid">
+          <label>横版 <small>2.35:1</small><img id="cover-wide-img" alt="横版封面取景"><input id="cover-wide" type="range" aria-label="横版取景位置" min="0" max="100" value="50"></label>
+          <label>方形 <small>1:1</small><img id="cover-square-img" alt="方形封面取景"><input id="cover-square" type="range" aria-label="方形取景位置" min="0" max="100" value="50"></label>
+        </div><p class="helper">拖动滑块可移动取景位置。保存文稿后，两个尺寸的取景会随草稿同步。</p>
+      </div>
+      <div class="dialog-actions"><button class="button primary" data-close>完成</button></div>
+    </div>
+  </dialog>
+  <dialog id="library-dialog" aria-labelledby="library-heading">
+    <div class="dialog-head"><h2 id="library-heading">文稿库</h2><button class="icon-button" data-close title="关闭" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-body"><div id="library-tabs" class="switch" aria-label="文稿来源"><button id="local-library" aria-pressed="true">本机文稿</button><button id="remote-library" aria-pressed="false">微信草稿箱</button></div><button id="new-article" class="button primary"><svg><use href="#i-plus"/></svg>新建文稿</button><div id="library-list" class="library-list"></div><div id="remote-list" hidden></div><button id="more-drafts" class="text-button" hidden>查看更多草稿</button></div>
+  </dialog>
+  <dialog id="wechat-tools-dialog" aria-labelledby="wechat-tools-heading">
+    <div class="dialog-head"><h2 id="wechat-tools-heading">微信后台组件</h2><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-body"><p>投票、问答、礼物、视频、音频、视频号和小程序卡片，可到公众号后台按账号权限添加。</p><p class="helper">先将文稿同步至草稿箱，再打开微信后台的同一篇草稿添加组件。再次从本应用同步可能覆盖在微信后台做的修改。</p><div class="dialog-actions"><a class="button primary" href="https://mp.weixin.qq.com/" target="_blank" rel="noopener">打开公众号后台 ↗</a></div></div>
+  </dialog>
+  <dialog id="link-dialog" aria-labelledby="link-heading">
+    <div class="dialog-head"><h2 id="link-heading">插入超链接</h2><button class="icon-button" data-close aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <form id="link-form" class="dialog-body">
+      <div class="details"><label for="link-label">显示文字</label><input id="link-label" required><label for="link-url">链接地址</label><input id="link-url" type="url" required placeholder="https://" autocomplete="off"></div>
+      <div class="dialog-actions"><button class="button" type="button" data-close>取消</button><button class="button primary" type="submit">插入链接</button></div>
+    </form>
+  </dialog>
+  <dialog id="effects-dialog" aria-labelledby="effects-heading">
+    <div class="dialog-head"><h2 id="effects-heading">插入排版特效</h2><button class="icon-button" data-close title="关闭" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-body"><p class="helper first">选择效果后，可以直接编辑插入正文的示例。</p><div id="effect-list" class="effect-list"></div></div>
+  </dialog>
+  <dialog id="account-dialog" aria-labelledby="account-heading">
+    <div class="dialog-head"><h2 id="account-heading">公众号设置</h2><button class="icon-button" data-close title="关闭" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-body">
+      <div class="account-card"><span class="account-avatar" data-account-avatar></span><div><strong data-account-name>公众号</strong><p class="account-state" data-account-detail></p></div></div>
+      <div class="dialog-actions"><button id="account-configure" class="text-button">绑定公众号</button><button id="account-refresh" class="button" hidden>刷新微信资料</button></div>
+    </div>
+  </dialog>
+  <dialog id="publish-dialog" aria-labelledby="publish-heading">
+    <div class="dialog-head"><h2 id="publish-heading">发表到公众号</h2><button class="icon-button" data-close title="关闭" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+    <div class="dialog-body">
+      <p class="publish-title" id="publish-title"></p>
+      <div class="account-card publish-account" aria-label="目标公众号"><span class="account-avatar" data-account-avatar></span><div><span class="account-caption">目标公众号</span><strong data-account-name>公众号</strong><p id="account-state" class="account-state" data-account-detail></p></div></div>
+      <button id="account-setup" class="button soft" hidden>绑定公众号</button>
+      <div class="publish-status" role="status"><strong id="remote-label">发表状态</strong><p id="remote-message"></p></div>
+      <button id="recover-draft" class="button" hidden>核对后重试草稿</button>
+      <p class="helper" id="publish-help">确认后，将同步当前文稿至微信草稿箱，并向微信提交正式发表。</p>
+      <div class="dialog-actions"><button id="query-status" class="text-button">查询状态</button><button id="sync-draft" class="button">同步草稿</button><button id="confirm-publish" class="button primary">确认发表</button></div>
+    </div>
+  </dialog>
+  <div role="status" aria-live="polite" id="toast" class="toast" hidden></div>
+  <div id="format-popover" role="menu" hidden></div>
+</body>
+</html>

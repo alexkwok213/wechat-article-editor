@@ -1,0 +1,23 @@
+{
+  "name": "wechat-article-editor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "独立的本地公众号图文编辑器与 AI 调用接口",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "article": "node cli.mjs"
+  },
+  "bin": {
+    "wechat-article": "./cli.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "sharp": "0.35.5",
+    "zod": "4.6.7"
+  }
+}

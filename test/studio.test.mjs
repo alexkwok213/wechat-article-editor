@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import sharp from 'sharp';
+import { catalog, createStudio } from '../lib/studio.mjs';
+
+async function fixture(t) {
+  const parent = await mkdtemp(path.join(tmpdir(), 'wechat-studio-'));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = path.join(parent, '选题');
+  await mkdir(root);
+  return { root, parent, studio: createStudio(root) };
+}
+
+function png(color = 'red') {
+  return sharp({ create: { width: 19, height: 12, channels: 3, background: color } }).png().toBuffer();
+}
+
+test('save inside an existing topic, stable identity, isolated duplicates, persistent list and patch', async t => {
+  const { studio, root } = await fixture(t);
+  await mkdir(path.join(root, '教程'));
+  await writeFile(path.join(root, '教程', '原稿.md'), '保留');
+  await mkdir(path.join(root, '旧选题'));
+  await writeFile(path.join(root, '旧选题', '文稿.json'), '{}');
+  const first = await studio.save({ topic: '教程', title: '文稿', author: '作者', markdown: '内容' });
+  assert.equal(first.id, '教程');
+  assert.deepEqual(first.assets, []);
+  assert.equal(first.font, catalog.fonts[0].id);
+  const updated = await studio.save({ id: first.id, revision: first.revision, title: '改名' });
+  assert.equal(updated.markdown, '内容');
+  assert.equal(updated.author, '作者');
+  assert.equal(updated.id, first.id);
+  assert.notEqual(updated.revision, first.revision);
+  assert.equal((await createStudio(root).get(first.id)).title, '改名');
+  await assert.rejects(studio.save({ id: first.id, title: '忘记版本' }), error => error.status === 409);
+  await assert.rejects(studio.save({ id: first.id, revision: first.revision, title: '过时' }), error => error.status === 409);
+  await assert.rejects(studio.save({ title: '错误样式', template: 'random' }), /模板/);
+  const another = await studio.save({ topic: '教程', title: '另一篇' });
+  assert.notEqual(another.id, first.id);
+  assert.deepEqual(new Set((await studio.list()).map(doc => doc.id)), new Set([first.id, another.id]));
+  assert.equal(await readFile(path.join(root, '教程', '原稿.md'), 'utf8'), '保留');
+});
+
+test('article settings survive patches and empty settings preserve old drafts', async t => {
+  const { studio } = await fixture(t);
+  const doc = await studio.save({title:'文章'});
+  const save = (previous, patch) => studio.save({id:doc.id, revision:previous.revision, ...patch});
+  assert.deepEqual(await save(doc, {sourceUrl:'', comments:''}), doc);
+  await assert.rejects(save(doc, {sourceUrl:'file:///local'}), /链接/);
+  await assert.rejects(save(doc, {comments:'invalid'}), /留言/);
+  const configured = await save(doc, {sourceUrl:'https://example.org/post', comments:'fans'});
+  const edited = await save(configured, {title:'文章更新'});
+  assert.equal(edited.comments, 'fans');
+  assert.equal(edited.sourceUrl, 'https://example.org/post');
+  const cleared = await save(edited, {sourceUrl:'', comments:''});
+  assert.equal(cleared.comments, undefined);
+  assert.equal(cleared.sourceUrl, undefined);
+});
+
+test('separate processes racing on one revision never both commit', async t => {
+  const { studio, root } = await fixture(t);
+  const first = await studio.save({ title: '并发' });
+  const module = new URL('../lib/studio.mjs', import.meta.url).href;
+  const script = `import {createStudio} from ${JSON.stringify(module)};
+    const [root, id, revision, title] = process.argv.slice(1);
+    try { await createStudio(root).save({id, revision, title}); console.log("saved"); }
+    catch (error) { if (error.status !== 409) throw error; console.log("conflict"); }`;
+  const run = title => promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, root, first.id, first.revision, title]);
+  const results = await Promise.all([run('A'), run('B'), run('C')]);
+  assert.deepEqual(results.map(result => result.stdout.trim()).sort(), ['conflict', 'conflict', 'saved']);
+});
+
+test('decode assets, preserve bytes, support historical relative references only through uploaded names', async t => {
+  const { studio } = await fixture(t);
+  const name = '测试 图片(1).png', bytes = await png();
+  const doc = await studio.save({ title: '文稿标题', markdown: '# 源稿标题\n![注](<../分享卡片/' + name + '>)' });
+  await assert.rejects(studio.render(doc.id), /测试 图片/);
+  const withImage = await studio.addAsset(doc.id, name, bytes);
+  assert.notEqual(doc.revision, withImage.revision);
+  assert.deepEqual(withImage.assets, [name]);
+  assert.deepEqual(await studio.asset(doc.id, name), { width: 19, height: 12, mime: 'image/png', buffer: bytes });
+  const { title, html, page } = await studio.render(doc.id);
+  assert.equal(title, '文稿标题');
+  assert.match(html, /data:image\/png;base64,/);
+  assert.doesNotMatch(html, /\.\.\/分享卡片|源稿标题/);
+  assert.ok(page.includes('复制正文'));
+  assert.deepEqual(await studio.addAsset(doc.id, name, bytes), withImage);
+  await assert.rejects(studio.addAsset(doc.id, name, await png('blue')), /同名/);
+  await assert.rejects(studio.addAsset(doc.id, '图.jpg', bytes), /格式|扩展名/);
+  await assert.rejects(studio.addAsset(doc.id, '坏.png', bytes.subarray(0, 40)), /图片/);
+  await assert.rejects(studio.addAsset(doc.id, '假.png', Buffer.from('text')), /图片/);
+  await assert.rejects(studio.addAsset(doc.id, '截断.png', bytes.subarray(0, -1)), /结束块/);
+  await assert.rejects(studio.addAsset(doc.id, '../素材.png', bytes));
+  await assert.rejects(studio.save({ id: doc.id, revision: withImage.revision, cover: '缺图.png' }), /封面/);
+  const cover = await studio.save({ id: doc.id, revision: withImage.revision, cover: name });
+  assert.equal(cover.cover, name);
+  const adjust = (doc, values) => studio.save({id:doc.id, revision:doc.revision, ...values});
+  await assert.rejects(adjust(cover, {coverCrop:{wide:101,square:50}}), /取景/);
+  const cropped = await adjust(cover, {coverCrop:{wide:25,square:90}});
+  assert.deepEqual((await studio.get(cover.id)).coverCrop, {wide:25,square:90});
+  const cleared = await adjust(cropped, {cover:''});
+  assert.equal(cleared.coverCrop, undefined);
+});
+
+test('reject symlinked root, topic, editor, manuscript, material directory, and material files', async t => {
+  const { studio, root, parent } = await fixture(t);
+  const linkedRoot = path.join(parent, '入口');
+  await symlink(root, linkedRoot);
+  await assert.rejects(async () => createStudio(linkedRoot).list());
+  await symlink(parent, path.join(root, '旁路选题'));
+  await assert.rejects(studio.save({ topic: '旁路选题', title: '文章' }));
+  const linkedTopic = path.join(root, '嵌套链接');
+  await mkdir(linkedTopic);
+  await symlink(parent, path.join(linkedTopic, '公众号编辑器'));
+  await assert.rejects(studio.save({ topic: '嵌套链接', title: '文章' }));
+  const doc = await studio.save({ title: '目录约束' });
+  const folder = studio.directory(doc.id);
+  const bytes = await png();
+  await rm(path.join(folder, '素材'), { recursive: true, force: true });
+  await symlink(parent, path.join(folder, '素材'));
+  await assert.rejects(studio.addAsset(doc.id, '越界.png', bytes));
+  await rm(path.join(folder, '素材'));
+  const withAsset = await studio.addAsset(doc.id, '图片.png', bytes);
+  await rm(path.join(folder, '素材', '图片.png'));
+  await symlink(path.join(folder, '文稿.json'), path.join(folder, '素材', '图片.png'));
+  await assert.rejects(studio.asset(doc.id, '图片.png'));
+  await rm(path.join(folder, '文稿.json'));
+  await symlink(path.join(parent, '外部.json'), path.join(folder, '文稿.json'));
+  await assert.rejects(studio.get(doc.id));
+  await assert.rejects(studio.save({ id: doc.id, revision: withAsset.revision, title: '拒绝' }));
+  assert.deepEqual(await studio.list(), []);
+  await assert.rejects(studio.get('../外部'));
+});

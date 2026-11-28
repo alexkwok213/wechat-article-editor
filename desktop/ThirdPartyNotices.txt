@@ -1,0 +1,5 @@
+本应用使用 Node.js 官方 macOS arm64 发行版。随附的 runtime/LICENSE 包含 Node.js 和其内置组件的许可证。对应源代码可在 https://github.com/nodejs/node/tree/v24.22.3 查看。
+
+编辑器的 npm 依赖按 editor/package-lock.json 中的版本和完整性摘要安装，各软件包附带的许可证、作者与版权说明保存在 editor/node_modules 中。
+
+图像处理使用 sharp 和预编译的 libvips。sharp 的许可证位于 editor/node_modules/sharp/LICENSE。随附二进制组件的版本、许可证说明和源码链接见 editor/node_modules/@img/sharp-libvips-darwin-arm64/versions.json 和 README.md。构建与源代码可在 https://github.com/lovell/sharp-libvips/tree/v1.3.4 查看。
