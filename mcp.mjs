@@ -7,7 +7,7 @@ import {createRuntime,catalog,defaultRoot} from './lib/runtime.mjs';
 
 export async function startMcp() {
   const root=path.resolve(process.env.WECHAT_EDITOR_ROOT || defaultRoot);
-  const {studio,wechat,account,listDrafts}=createRuntime({root});
+  const {studio,wechat,account,listDrafts,deleteDraft,listPublished,listMaterials}=createRuntime({root});
   const server=new McpServer({name:'wechat-article-editor',version:'1.0.0'});
   const id=z.string().min(1).describe('文章 id，由 list 或 save 返回');
   const revision=z.string().min(1).describe('get 返回的当前版本');
@@ -23,7 +23,7 @@ export async function startMcp() {
   tool('article_save','新建文章，或使用 id 和 revision 更新文章。markdown 可使用 catalog 中的组件示例。',{
     id:id.optional(),revision:revision.optional(),topic:z.string().optional(),title:z.string().optional(),author:z.string().optional(),
     digest:z.string().optional(),markdown:z.string().optional(),template:z.string().optional(),font:z.string().optional(),
-    layout:z.string().optional(),cover:z.string().optional(),coverCrop:z.object({wide:z.number().min(0).max(100),square:z.number().min(0).max(100)}).nullable().optional(),sourceUrl:z.string().optional(),comments:z.enum(["", "all", "fans"]).optional()
+    layout:z.string().optional(),paragraphGap:z.enum(["","0","4","8","12","16","24","32"]).optional(),lineHeight:z.enum(["","1.25","1.5","1.75","2","2.5"]).optional(),cover:z.string().optional(),coverCrop:z.object({wide:z.number().min(0).max(100),square:z.number().min(0).max(100)}).nullable().optional(),sourceUrl:z.string().optional(),comments:z.enum(["", "all", "fans"]).optional()
   },args=>studio.save(args));
   tool('article_add_image','从本机内容项目目录导入指定的 JPG/PNG，返回更新后的文章。',{
     id,file:z.string().describe('内容项目目录内的绝对路径'),name:z.string().optional()
@@ -36,8 +36,12 @@ export async function startMcp() {
     const {title,html}=await studio.render(id);return {title,html};
   },true);
   tool('wechat_drafts','分页读取绑定公众号草稿箱的标题、作者与摘要',{offset:z.number().int().nonnegative().optional()},({offset})=>listDrafts(offset),true);
+  tool('wechat_delete_draft','删除微信草稿箱中指定的草稿（mediaId 来自 wechat_drafts）',{mediaId:z.string().min(1)},({mediaId})=>deleteDraft(mediaId));
+  tool('wechat_published','分页读取公众号已发表文章列表及正式链接，便于在推文中引用往期文章',{offset:z.number().int().nonnegative().optional()},({offset})=>listPublished(offset),true);
+  tool('wechat_materials','分页读取公众号永久图片素材库',{offset:z.number().int().nonnegative().optional()},({offset})=>listMaterials(offset),true);
   tool('wechat_account','查看本机是否设置公众号连接',{},()=>account(),true);
   tool('wechat_draft','将当前确认版本同步到账号草稿箱。仅当用户在微信后台核对上传或建稿回执后，可显式重试非公开操作。',{id,revision,retryNonPublic:z.boolean().optional()},({id,revision,retryNonPublic})=>wechat('draft',id,revision,{retryNonPublic}));
+  tool('wechat_mobile_preview','将当前版本同步到草稿箱并发送手机微信预览给指定微信号（towxname）',{id,revision,towxname:z.string().min(1)},({id,revision,towxname})=>wechat('mobilePreview',id,revision,{towxname}));
   tool('wechat_publish','真实对外发表指定版本。仅当用户明确要求发表这篇文章时传 confirm=true。',{id,revision,confirm:z.literal(true)},({id,revision})=>wechat('publish',id,revision));
   tool('wechat_status','查询这篇文章的发表结果',{id},({id})=>wechat('status',id));
   await server.connect(new StdioServerTransport());

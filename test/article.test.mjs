@@ -118,11 +118,12 @@ test('alignment restores at the end of the block and table cells support inline 
   assert.throws(() => renderWechatArticle(':::align right\n段落'), /缺少结束行/);
 });
 
-test('reapplying a text color, background or size keeps both the surrounding and inner styles', () => {
+test('reapplying a text color, background, size or font keeps both the surrounding and inner styles', () => {
   for (const [name, outer, inner, style] of [
     ['color', '#b42318', '#175cab', 'color:#175cab'],
     ['bg', '#fff0a6', '#dbeafe', 'background-color:#dbeafe'],
     ['size', '18', '24', 'font-size:24px'],
+    ['font', 'serif', 'kai', "font-family:'Kaiti SC','STKaiti','KaiTi','Noto Serif CJK SC',serif"],
   ]) {
     const sample = `[${name}=${outer}]先[${name}=${inner}]后[/${name}]末[/${name}]`;
     const { title, html } = renderWechatArticle('# ' + sample + '\n' + sample);
@@ -131,4 +132,19 @@ test('reapplying a text color, background or size keeps both the surrounding and
     assert.ok(!html.includes('[/'));
   }
   assert.match(renderWechatArticle('[size=14]`[/size]` 说明[/size]').html, /<code[^>]*>\[\/size\]<\/code> 说明<\/span>/);
+  const invalidFont = renderWechatArticle('[font=comic;color:red]假字体[/font]').html;
+  assert.doesNotMatch(invalidFont, /<span |style="font-family:comic/);
+});
+
+test('photo templates resolve each manuscript asset in order and use the manuscript accent', () => {
+  const calls = [];
+  const result = renderWechatArticle(':::photopair\n![左 & 右](<第一幅.jpg>)\n![第二幅](<第二幅.jpg>)\n:::', name => {
+    calls.push(name);
+    return image;
+  });
+  assert.deepEqual(calls, ['第一幅.jpg', '第二幅.jpg']);
+  assert.equal((result.html.match(/<img /g) || []).length, 2);
+  assert.match(result.html, /左 &amp; 右/);
+  assert.match(renderWechatArticle(':::frametitle\n标题｜副标题\n:::', undefined, {accentColor:'#a32641'}).html, /double #a32641/);
+  assert.throws(() => renderWechatArticle(':::photocard\n没有图片\n:::'), /Markdown 图片/);
 });

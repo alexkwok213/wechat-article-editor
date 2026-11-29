@@ -59,15 +59,16 @@ app="$stage/payload/$appname"
 contents="$app/Contents"
 resources="$contents/Resources"
 editor="$resources/editor"
-mkdir -p "$contents/MacOS" "$resources/runtime/bin" "$editor"/{lib,web,desktop}
+mkdir -p "$contents/MacOS" "$resources/runtime/bin" "$editor"/{lib,web,web/dist,desktop}
 cp desktop/Info.plist "$contents/"
 cp desktop/AppIcon.icns desktop/ThirdPartyNotices.txt "$resources/"
 cp "$toolchain/bin/node" "$resources/runtime/bin/"
 cp "$toolchain/LICENSE" "$resources/runtime/"
 # Only distributable resources enter the app, never a working project directory.
 cp package.json package-lock.json cli.mjs mcp.mjs server.mjs AI调用.md 配置公众号.command "$editor/"
-cp lib/{article,profile,runtime,studio,wechat}.mjs "$editor/lib/"
-cp web/{index.html,editor.js,editor.css} "$editor/web/"
+cp lib/{article,effects,paragraph-styles,profile,runtime,studio,wechat}.mjs "$editor/lib/"
+cp web/{index.html,template-photo.svg,editor.js,editor.css,guide.css,doc-model.js,doc-view.js} "$editor/web/"
+"$project/node_modules/.bin/esbuild" web/src/writer.js --bundle --minify --format=iife --target=es2022 --outfile="$editor/web/dist/writer.js"
 cp desktop/{service.mjs,使用指南.md} "$editor/desktop/"
 cp desktop/使用指南.md "$stage/payload/"
 

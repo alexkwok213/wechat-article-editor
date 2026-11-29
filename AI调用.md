@@ -25,7 +25,7 @@ JSON
 
 ## 正文排版
 
-`catalog.formats`（MCP 的 `article_catalog` 返回值中的 `formats`）给出工具栏各格式的可复制语法。文字颜色和背景色使用六位十六进制色值，字号支持 12 至 36 的整数。可以在一段文字中组合格式，例如 `[color=#185e88]**重点**[/color]`。链接使用 HTTPS。
+`catalog.formats`（MCP 的 `article_catalog` 返回值中的 `formats`）给出工具栏各格式的可复制语法。文字颜色和背景色使用六位十六进制色值，字号支持 12 至 36 的整数，行内单字字体支持 `[font=sans|serif|kai|mono]文字[/font]`。可以在一段文字中组合格式，例如 `[color=#185e88][font=kai]**重点**[/font][/color]`。链接使用 HTTPS。
 
 段落左对齐、居中、右对齐和两端对齐分别使用 `left`、`center`、`right`、`justify`。表格使用管线分列，分隔行的冒号指定列对齐，单元格内的竖线写成 `\|`。
 

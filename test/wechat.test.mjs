@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
+import { renderWechatArticle } from '../lib/article.mjs';
 import { createWechat } from '../lib/wechat.mjs';
 
 const env = { WECHAT_APP_ID: 'test-account-one', WECHAT_APP_SECRET: 'test-secret-value' };
@@ -274,4 +275,18 @@ test('uploading another permanent cover after an ambiguous response needs explic
   assert.equal((await wx.draft('one', 'r1', { retryNonPublic: true })).state, 'draft');
   assert.equal(f.count('material/add_material'), 2);
   assert.equal(f.count('freepublish/submit'), 0);
+});
+
+test('animated galleries replace SVG and fallback photo sources with the same uploaded material', async t => {
+  const f = await fixture(t);
+  const asset = await f.studio.asset('one', 'cover.png');
+  const source = ':::phototap\n![前图](<前.png>)\n![后图](<后.png>)\n:::';
+  f.rendered.html = renderWechatArticle(source, () => ({...asset, src:'data:image/png;base64,' + asset.buffer.toString('base64')})).html;
+  await f.client().draft('one', 'r1');
+  const body = f.calls.find(c => c.route === 'draft/add').json.articles[0].content;
+  assert.equal(f.count('media/uploadimg'), 1);
+  assert.equal((body.match(/xlink:href="http:\/\/mmbiz/g) || []).length, 2);
+  assert.equal((body.match(/<img src="http:\/\/mmbiz/g) || []).length, 2);
+  assert.doesNotMatch(body, /base64/);
+  assert.match(body, /<details/);
 });

@@ -16,7 +16,12 @@ test('local editor serves the GUI and enforces session and current revision on w
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   t.after(async()=>{await new Promise(r=>server.close(r));await rm(root,{recursive:true,force:true});});
   const base='http://127.0.0.1:'+server.address().port;
-  for(const url of ['/','/editor.css','/editor.js','/ai-guide']) assert.equal((await fetch(base+url)).status,200);
+  for(const url of ['/','/editor.css','/editor.js','/doc-view.js','/doc-model.js','/effects.mjs','/lib/effects.mjs','/template-photo.svg','/ai-guide']) assert.equal((await fetch(base+url)).status,200);
+  const guide = await fetch(base+'/ai-guide?view=reader&appearance=dark');
+  assert.match(guide.headers.get('content-type'), /text\/html/);
+  assert.match(await guide.text(), /data-appearance="dark".*href="\/guide.css"/s);
+  assert.match((await fetch(base+'/ai-guide')).headers.get('content-type'), /text\/plain/);
+  assert.equal((await fetch(base+'/guide.css')).status,200);
   assert.equal((await fetch(base+'/api/articles')).status,401);
   const session=await fetch(base+'/api/session');
   const {csrf}=await session.json(),cookie=session.headers.get('set-cookie').split(';')[0];

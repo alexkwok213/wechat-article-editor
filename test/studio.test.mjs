@@ -135,3 +135,41 @@ test('reject symlinked root, topic, editor, manuscript, material directory, and 
   assert.deepEqual(await studio.list(), []);
   await assert.rejects(studio.get('../外部'));
 });
+
+test('remove deletes article safely and cleans empty topic folder', async t => {
+  const { studio } = await fixture(t);
+  const doc = await studio.save({ title: '待删文稿', markdown: '临时内容' });
+  assert.equal((await studio.list()).length, 1);
+  const res = await studio.remove(doc.id);
+  assert.equal(res.deleted, true);
+  assert.equal((await studio.list()).length, 0);
+  await assert.rejects(studio.get(doc.id));
+  await assert.rejects(studio.remove('../越界'));
+});
+
+test('prefs persist to disk safely and gif assets are decoded and rendered', async t => {
+  const { studio, root } = await fixture(t);
+  assert.deepEqual(await studio.getPrefs(), {});
+  const saved = await studio.setPrefs({
+    themeMode: 'dark',
+    zoom: '1.1',
+    sidebarWidth: 312, inspectorWidth: 344,
+    customColors: ['#1c6ea4'],
+    snapshots: { a: [{ at: 1, title: 'T', markdown: 'M', words: 1 }] }
+  });
+  assert.equal(saved.themeMode, 'dark');
+  const reopened = await createStudio(root).getPrefs();
+  assert.equal(reopened.zoom, '1.1');
+  assert.equal(reopened.sidebarWidth, 312);
+  assert.equal(reopened.inspectorWidth, 344);
+  const reset = await studio.setPrefs({sidebarWidth:null});
+  assert.equal(reset.sidebarWidth, null);
+  assert.equal(reset.inspectorWidth, 344);
+  const gif = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'green' } }).gif().toBuffer();
+  const doc = await studio.save({ title: '动图测试', markdown: '![动图](<anim.gif>)' });
+  const updated = await studio.addAsset(doc.id, 'anim.gif', gif);
+  assert.deepEqual(updated.assets, ['anim.gif']);
+  assert.equal((await studio.asset(doc.id, 'anim.gif')).mime, 'image/gif');
+  const rendered = await studio.render(doc.id);
+  assert.match(rendered.html, /data:image\/gif;base64,/);
+});

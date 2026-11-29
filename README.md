@@ -4,13 +4,15 @@
 
 ## 使用
 
-从 [GitHub Releases](https://github.com/alexkwok213/wechat-article-editor/releases) 下载 Apple 芯片版 DMG。打开镜像后，将「公众号编辑器」拖到「应用程序」。当前预览版尚未通过 Apple 公证，macOS 可能会阻止首次打开。运行环境已随应用提供。在顶部「公众号设置」完成绑定，已配置的账号会复用本机钥匙串。[桌面安装与绑定指南](desktop/使用指南.md)
+从 [GitHub Releases](https://github.com/alexkwok213/wechat-article-editor/releases) 下载 Apple 芯片版 DMG。打开镜像后，将「公众号编辑器」拖到「应用程序」。当前预览版尚未通过 Apple 公证，macOS 可能会阻止首次打开。运行环境已随应用提供。在窗口右上角的「更多操作（…）→ 公众号设置」完成绑定，已配置的账号会复用本机钥匙串。[桌面安装与绑定指南](desktop/使用指南.md)
 
 构建目标为 Apple 芯片、macOS 14 及以上。在源码目录运行 `./desktop/build-macos.sh` 可以重新生成内含应用的 DMG 安装包。日常使用请打开「应用程序」中的公众号编辑器。当前应用和安装包均使用 Apple Development 证书签名，尚未进行 Apple Developer ID 签名和公证。首次读取已有文稿时，系统可能会询问是否允许访问「下载」文件夹。图标采用当前 macOS 的系统圆角，在 macOS 14 或 15 可能显示为方形。
 
 源码版可下载仓库或使用 Git 克隆。在项目目录用 Node.js 24 以上版本运行 `npm ci` 和 `npm start`，然后打开本机 4317 端口。[打开网页版](http://127.0.0.1:4317/)
 
 网页内选文章或新建，编辑正文、署名和摘要，选择模板、字体和排版，插入互动效果。新文章在设置封面后可同步微信。样式和客户端可用字体共同决定最终显示，图片、交互和排版可以用「复制正文」进入微信实际预览。
+
+打开「模板 → 组件样式」可以按标题、卡片、图片、布局、互动和引导筛选，或输入名称、样式关键词搜索。星标会加入「我的收藏」。插入后点击「编辑内容」修改文字和配图，「换样式」可以保留原内容。图片类样式使用当前文稿图片库的配图。
 
 AI 可直接运行 `wechat-article catalog` 查询所有样式和效果。MCP 客户端使用 `wechat-article mcp`。[AI 调用示例与 MCP 配置](AI调用.md)
 

@@ -8,6 +8,7 @@ if curl -fsS --max-time 2 "${url}ai-guide" | /usr/bin/grep -q '^# 公众号编�
   open "$url"
   exit 0
 fi
+npm run build
 node server.mjs &
 editor_pid=$!
 trap 'kill "$editor_pid" 2>/dev/null || true' EXIT

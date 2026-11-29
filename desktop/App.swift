@@ -2,6 +2,10 @@ import AppKit
 import WebKit
 import UniformTypeIdentifiers
 
+private final class EditorWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 private struct Ready: Decodable {
     let port: Int
     let token: String
@@ -20,26 +24,34 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var checkingEdits = false
     private var showedFailure = false
     private var checkedAccount = false
+    private var titlebarMetrics: NSSize?
+    private let updates = AppUpdates()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = store
-        configuration.userContentController.add(self, name: "accountSetup")
-        editor = WKWebView(frame: .zero, configuration: configuration)
+        for handlerName in ["accountSetup", "windowDrag", "windowZoom", "exportFile", "themeMode", "pickColor"] {
+            configuration.userContentController.add(self, name: handlerName)
+        }
+        editor = EditorWebView(frame: .zero, configuration: configuration)
         editor.navigationDelegate = self
         editor.uiDelegate = self
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1380, screen.width * 0.93), height: min(920, screen.height * 0.91)),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1420, screen.width * 0.94), height: min(940, screen.height * 0.92)),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "公众号编辑器"
-        window.minSize = NSSize(width: 650, height: 450)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.minSize = NSSize(width: 720, height: 480)
         window.contentView = editor
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
+        window.setFrameAutosaveName("WechatEditorMainWindow")
         NSApp.mainMenu = makeMenus()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        updates.start(in: window)
 
         do { try startService() }
         catch { showFailure("请检查应用是否完整，再重新打开。") }
@@ -154,18 +166,99 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === editor, let url = webView.url, isLocal(url) else { return }
         loaded = true
+        titlebarMetrics = nil
+        syncTitlebarMetrics()
         if !checkedAccount {
             checkedAccount = true
             if !AccountSetup.hasConfiguration { accountSetup() }
         }
     }
 
+    // The web toolbar shares the titlebar with AppKit's standard window buttons.
+    private func syncTitlebarMetrics() {
+        guard loaded, let close = window.standardWindowButton(.closeButton),
+              let zoom = window.standardWindowButton(.zoomButton) else { return }
+        let closeFrame = editor.convert(close.bounds, from: close)
+        let centerY = editor.isFlipped ? closeFrame.midY - editor.bounds.minY : editor.bounds.maxY - closeFrame.midY
+        let trailing = editor.convert(zoom.bounds, from: zoom).maxX
+        let fullScreen = window.styleMask.contains(.fullScreen)
+        let metrics = NSSize(width: fullScreen ? 12 : (trailing + 10).rounded(),
+                             height: fullScreen ? 36 : max(26, min(64, (centerY * 2).rounded())))
+        guard metrics != titlebarMetrics else { return }
+        titlebarMetrics = metrics
+        editor.evaluateJavaScript("""
+            document.documentElement.style.setProperty('--native-leading-inset', '\(Int(metrics.width))px');
+            document.documentElement.style.setProperty('--native-row-height', '\(Int(metrics.height))px');
+            """, completionHandler: nil)
+    }
+
+    func windowDidResize(_ notification: Notification) { syncTitlebarMetrics() }
+    func windowDidEnterFullScreen(_ notification: Notification) { syncTitlebarMetrics() }
+    func windowDidExitFullScreen(_ notification: Notification) { syncTitlebarMetrics() }
+
+    func applicationDidBecomeActive(_ notification: Notification) { updates.checkIfDue() }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == "accountSetup", message.webView === editor, message.frameInfo.isMainFrame,
+        guard message.webView === editor, message.frameInfo.isMainFrame,
               let url = message.frameInfo.request.url, isLocal(url), url.path == "/",
               message.frameInfo.securityOrigin.protocol == origin?.scheme, message.frameInfo.securityOrigin.host == origin?.host,
               message.frameInfo.securityOrigin.port == origin?.port else { return }
-        accountSetup()
+        switch message.name {
+        case "accountSetup":
+            accountSetup()
+        case "windowDrag":
+            if let event = NSApp.currentEvent { window.performDrag(with: event) }
+        case "windowZoom":
+            window.performZoom(nil)
+        case "themeMode":
+            if let body = message.body as? [String: Any], let isDark = body["dark"] as? Bool {
+                window.appearance = body["system"] as? Bool == true ? nil : NSAppearance(named: isDark ? .darkAqua : .aqua)
+                guideWindow?.appearance = window.appearance
+            }
+        case "exportFile":
+            if let body = message.body as? [String: Any],
+               let filename = body["filename"] as? String,
+               let content = body["content"] as? String {
+                exportTextFile(filename: filename, content: content)
+            }
+        case "pickColor":
+            let sampler = NSColorSampler()
+            sampler.show { [weak self] selectedColor in
+                guard let self, let color = selectedColor?.usingColorSpace(.sRGB) else { return }
+                let r = Int(round(color.redComponent * 255))
+                let g = Int(round(color.greenComponent * 255))
+                let b = Int(round(color.blueComponent * 255))
+                let hex = String(format: "#%02x%02x%02x", r, g, b)
+                self.editor.evaluateJavaScript("window.__onNativeColorPicked?.(\"\(hex)\")", completionHandler: nil)
+            }
+        default:
+            break
+        }
+    }
+
+    private func exportTextFile(filename: String, content: String) {
+        guard window.attachedSheet == nil else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = filename
+        if filename.lowercased().hasSuffix(".html") {
+            panel.allowedContentTypes = [.html]
+        } else if let md = UTType(filenameExtension: "md") {
+            panel.allowedContentTypes = [md, .plainText]
+        } else {
+            panel.allowedContentTypes = [.plainText]
+        }
+        panel.beginSheetModal(for: window) { [weak self] result in
+            guard result == .OK, let dest = panel.url else { return }
+            do {
+                try content.write(to: dest, atomically: true, encoding: .utf8)
+            } catch {
+                guard let self else { return }
+                let alert = NSAlert()
+                alert.messageText = "导出文件失败"
+                alert.informativeText = error.localizedDescription
+                alert.beginSheetModal(for: self.window)
+            }
+        }
     }
 
     @objc private func accountFromMenu() {
@@ -194,7 +287,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.allowedContentTypes = [.jpeg, .png]
+        var types: [UTType] = [.jpeg, .png, .gif, .webP]
+        if let heic = UTType("public.heic") { types.append(heic) }
+        if let heif = UTType("public.heif") { types.append(heif) }
+        panel.allowedContentTypes = types
         panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.urls : nil) }
     }
 
@@ -209,6 +305,29 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         alert.beginSheetModal(for: window) { result in completionHandler(result == .alertSecondButtonReturn) }
     }
 
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        guard webView === editor, frame.isMainFrame, let url = frame.request.url, isLocal(url),
+              window.attachedSheet == nil else { completionHandler(nil); return }
+        let alert = NSAlert()
+        alert.messageText = prompt
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        input.stringValue = defaultText ?? ""
+        alert.accessoryView = input
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        alert.window.initialFirstResponder = input
+        alert.beginSheetModal(for: window) { result in
+            completionHandler(result == .alertFirstButtonReturn ? input.stringValue : nil)
+        }
+    }
+
+    @objc private func dispatchMenuAction(_ sender: NSMenuItem) {
+        guard loaded, let action = sender.representedObject as? String else { return }
+        window.makeKeyAndOrderFront(nil)
+        editor.evaluateJavaScript("window.wechatEditorMenuAction?.(\"\(action)\")", completionHandler: nil)
+    }
+
     private func makeMenus() -> NSMenu {
         let bar = NSMenu()
         func submenu(_ name: String) -> NSMenu {
@@ -218,14 +337,57 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             item.submenu = menu
             return menu
         }
+        func webItem(_ menu: NSMenu, _ title: String, _ actionId: String, key: String = "", mods: NSEvent.ModifierFlags = [.command]) {
+            let item = NSMenuItem(title: title, action: #selector(dispatchMenuAction(_:)), keyEquivalent: key)
+            item.target = self
+            item.representedObject = actionId
+            if !key.isEmpty { item.keyEquivalentModifierMask = mods }
+            menu.addItem(item)
+        }
         let app = submenu("公众号编辑器")
+        app.addItem(withTitle: "关于公众号编辑器", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "").target = NSApp
+        updates.addMenuItems(to: app)
+        app.addItem(.separator())
+        app.addItem(withTitle: "账号与绑定…", action: #selector(accountFromMenu), keyEquivalent: ",").target = self
+        app.addItem(.separator())
         app.addItem(withTitle: "退出公众号编辑器", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let file = submenu("文件")
+        webItem(file, "新建文稿", "new-article", key: "n")
+        webItem(file, "打开文稿库…", "open-library", key: "o")
+        file.addItem(.separator())
+        webItem(file, "保存", "save", key: "s")
+        webItem(file, "另存为副本", "save-copy", key: "s", mods: [.command, .shift])
+        webItem(file, "存为本地历史快照", "save-snapshot", key: "s", mods: [.command, .option])
+        file.addItem(.separator())
+        webItem(file, "导出 Markdown…", "export-md", key: "e", mods: [.command, .shift])
+        webItem(file, "导出独立 HTML…", "export-html", key: "e", mods: [.command, .shift, .option])
+
         let edit = submenu("编辑")
         for (name, action, key) in [("撤销","undo:","z"), ("重做","redo:","Z"), ("剪切","cut:","x"), ("复制","copy:","c"), ("粘贴","paste:","v"), ("全选","selectAll:","a")] {
             edit.addItem(withTitle: name, action: Selector(action), keyEquivalent: key)
         }
+        edit.addItem(.separator())
+        webItem(edit, "查找…", "find", key: "f")
+        webItem(edit, "查找与替换…", "replace", key: "f", mods: [.command, .option])
+
+        let view = submenu("视图")
+        webItem(view, "放大", "zoom-in", key: "=")
+        webItem(view, "缩小", "zoom-out", key: "-")
+        webItem(view, "实际大小（100%）", "zoom-reset", key: "0")
+        view.addItem(.separator())
+        webItem(view, "显示或隐藏左侧栏", "toggle-sidebar", key: "l", mods: [.command, .option])
+        webItem(view, "显示或隐藏格式检查器", "toggle-inspector", key: "i", mods: [.command, .option])
+        webItem(view, "专注写作模式", "toggle-focus", key: "\\")
+        webItem(view, "切换深色 / 浅色外观", "toggle-theme", key: "d", mods: [.command, .shift])
+
         let account = submenu("公众号")
-        account.addItem(withTitle: "账号与绑定…", action: #selector(accountFromMenu), keyEquivalent: ",").target = self
+        account.addItem(withTitle: "账号与绑定…", action: #selector(accountFromMenu), keyEquivalent: "").target = self
+        account.addItem(.separator())
+        webItem(account, "编辑文章封面…", "edit-cover")
+        webItem(account, "推文排版体检…", "open-preflight", key: "k", mods: [.command, .shift])
+        webItem(account, "发表与同步草稿…", "open-publish", key: "p", mods: [.command, .shift])
+
         let windows = submenu("窗口")
         windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windows.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -250,6 +412,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             guideWindow?.center()
         }
         guideWindow?.title = path == "/ai-guide" ? "AI 调用指南" : "使用指南"
+        guideWindow?.appearance = window.appearance
         guideWindow?.contentView = reader
         guideWindow?.makeKeyAndOrderFront(nil)
         let guideURL = origin.appendingPathComponent(String(path.dropFirst()))

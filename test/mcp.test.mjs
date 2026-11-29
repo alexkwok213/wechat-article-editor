@@ -13,7 +13,9 @@ test('an MCP client can discover tools, write a doc and retrieve its preview',as
  const transport=new StdioClientTransport({command:process.execPath,args:[fileURLToPath(new URL('../cli.mjs',import.meta.url)),'mcp'],env:{WECHAT_EDITOR_ROOT:root},stderr:'pipe'});
  t.after(async()=>{await client.close();await rm(root,{recursive:true,force:true});});
  await client.connect(transport);
- const list=await client.listTools();assert.ok(list.tools.some(tool=>tool.name==="wechat_drafts"));assert.equal(list.tools.length,11);
+ const list=await client.listTools();
+ for (const expected of ['wechat_drafts','wechat_delete_draft','wechat_published','wechat_materials','wechat_mobile_preview']) assert.ok(list.tools.some(tool=>tool.name===expected));
+ assert.equal(list.tools.length,15);
  const invoke=async(name,args)=>{const ret=await client.callTool({name,arguments:args});assert.ok(!ret.isError,ret.content[0].text);return JSON.parse(ret.content[0].text);};
  const catalog=await invoke('article_catalog',{});
  const doc=await invoke('article_save',{title:'MCP 临时样稿',markdown:catalog.effects.find(e=>e.id==='steps').example,font:catalog.fonts[0].id});

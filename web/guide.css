@@ -1,0 +1,12 @@
+:root { color-scheme:light dark; font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; color:CanvasText; background:Canvas; }
+:root[data-appearance="light"] { color-scheme:light; }
+:root[data-appearance="dark"] { color-scheme:dark; }
+body { margin:0; }
+main { max-width:46em; padding:32px clamp(20px,5vw,50px) 56px; margin:auto; }
+h1 { font-size:26px; font-weight:650; line-height:1.35; margin:0 0 22px; }
+main > section { font:inherit !important; color:inherit !important; letter-spacing:normal !important; }
+main :is(h2,h3) { color:inherit !important; border:0 !important; padding:0 !important; }
+main :is(strong,code) { color:inherit !important; }
+main a { color:LinkText !important; text-decoration:underline; text-underline-offset:2px; }
+main a:focus-visible { outline:2px solid Highlight; outline-offset:2px; }
+main pre { overflow:auto; background:color-mix(in srgb,CanvasText 7%,Canvas) !important; color:CanvasText !important; }
