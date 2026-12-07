@@ -84,10 +84,10 @@ enum PreflightEngine {
         let titleLength = t.unicodeScalars.count
         if t.isEmpty {
             items.append(PreflightItem(level: .error, message: "未填写文章标题（发表前必填）。"))
-        } else if titleLength > 32 {
-            items.append(PreflightItem(level: .error, message: "标题当前 \(titleLength) 字，超过微信草稿接口 32 字上限。"))
+        } else if titleLength > 64 {
+            items.append(PreflightItem(level: .error, message: "标题当前 \(titleLength) 字，超过 64 字上限。"))
         } else {
-            items.append(PreflightItem(level: .ok, message: "标题长度符合规范（\(titleLength)/32 字）。"))
+            items.append(PreflightItem(level: .ok, message: "标题长度符合规范（\(titleLength)/64 字）。"))
         }
 
         let d = digest.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -611,7 +611,7 @@ struct PreflightSheet: View {
 
                 Button("导出 Markdown") {
                     dismiss()
-                    model.exportMarkdownFile()
+                    Task { await model.exportMarkdownFile() }
                 }
                 Button("导出 HTML") {
                     dismiss()

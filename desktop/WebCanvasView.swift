@@ -10,27 +10,47 @@ final class WebCanvasBridge {
 
     private(set) var isReady: Bool = false
     private(set) var latestMarkdown: String = ""
+    var isEditingEnabled = true {
+        didSet {
+            guard oldValue != isEditingEnabled else { return }
+            if !isEditingEnabled { pendingFind = false }
+            if !isEditingEnabled, let webView, let window = webView.window,
+               (window.firstResponder as? NSView)?.isDescendant(of: webView) == true {
+                window.makeFirstResponder(nil)
+            }
+            webView?.isHidden = !isEditingEnabled
+            syncEditingEnabled()
+        }
+    }
     private var pendingLoadPayload: [String: Any]?
+    private var documentGeneration = 0
     private var pendingZoom: CGFloat = 1.0
+    private var appliedZoom: CGFloat?
+    private var pendingFind = false
+    private var canEdit: Bool { isReady && isEditingEnabled }
 
     func attach(webView: WKWebView, controller: EditorController) {
         self.webView = webView
         self.controller = controller
+        webView.isHidden = !isEditingEnabled
     }
 
     func detach() {
         self.webView = nil
-        self.isReady = false
+        resetReadyForReload()
     }
 
     func resetReadyForReload() {
         self.isReady = false
+        appliedZoom = nil
     }
 
     func syncMarkdownNow() async -> String {
         guard isReady, let webView else { return latestMarkdown }
+        let generation = documentGeneration
         do {
-            if let md = try await webView.evaluateJavaScript("window.wxNativeCanvas?.getMarkdown() ?? ''") as? String {
+            if let md = try await webView.evaluateJavaScript("window.wxNativeCanvas?.getMarkdown()") as? String,
+               generation == documentGeneration {
                 latestMarkdown = md
                 return md
             }
@@ -46,9 +66,9 @@ final class WebCanvasBridge {
             pendingLoadPayload = nil
             callJS(method: "loadDocument", argument: payload)
         }
-        if pendingZoom != 1.0 {
-            setZoom(pendingZoom)
-        }
+        setZoom(pendingZoom)
+        syncEditingEnabled()
+        if pendingFind { openFind() }
     }
 
     func updateLatestMarkdownFromJS(_ markdown: String) {
@@ -62,6 +82,7 @@ final class WebCanvasBridge {
         options: [String: Any],
         resetHistory: Bool = true
     ) {
+        documentGeneration += 1
         latestMarkdown = markdown
         let payload: [String: Any] = [
             "markdown": markdown,
@@ -99,17 +120,17 @@ final class WebCanvasBridge {
     }
 
     func exec(_ command: String) {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.exec(\(Self.jsonString(command)));")
     }
 
     func beginColorPicking() {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.beginColorPicking();")
     }
 
     func updateDocumentStyle(id: String, style: DocumentParagraphStyle, create: Bool) {
-        guard isReady else { return }
+        guard canEdit else { return }
         var payload: [String: Any] = ["id": id, "name": style.name, "create": create]
         payload["size"] = style.size
         payload["after"] = style.after
@@ -118,12 +139,12 @@ final class WebCanvasBridge {
     }
 
     func applyParagraphStyle(_ style: String) {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.applyParagraphStyle(\(Self.jsonString(style)));")
     }
 
     func applyCustomPreset(_ preset: CustomStylePreset) {
-        guard isReady else { return }
+        guard canEdit else { return }
         var dict: [String: Any] = [:]
         if let f = preset.font { dict["font"] = f }
         if let s = preset.size { dict["size"] = s }
@@ -137,12 +158,12 @@ final class WebCanvasBridge {
     }
 
     func insertMarkdown(_ markdown: String) {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.insertMarkdown(\(Self.jsonString(markdown)));")
     }
 
     func insertImage(_ name: String) {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.insertImage(\(Self.jsonString(name)));")
     }
 
@@ -153,59 +174,74 @@ final class WebCanvasBridge {
     }
 
     func setLink(href: String, label: String) {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.setLink(\(Self.jsonString(href)), \(Self.jsonString(label)));")
     }
 
     func undo() {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.undo();")
     }
 
     func redo() {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.redo();")
     }
 
     func moveBlock(up: Bool) {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.moveBlock(\(up ? "\"up\"" : "\"down\""));")
     }
 
     func duplicateBlock() {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.duplicateBlock();")
     }
 
     func deleteBlock() {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.deleteBlock();")
     }
 
     func copyFormat() {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.copyFormat();")
     }
 
     func pasteFormat() {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.pasteFormat();")
     }
 
     func scrollToPos(_ pos: Int) {
-        guard isReady else { return }
+        guard canEdit else { return }
         callJS(rawScript: "window.wxNativeCanvas?.scrollToPos(\(pos));")
     }
 
     func setZoom(_ zoom: CGFloat) {
         pendingZoom = zoom
-        guard isReady else { return }
+        guard isReady, appliedZoom != zoom else { return }
+        appliedZoom = zoom
         callJS(rawScript: "window.wxNativeCanvas?.setZoom(\(String(format: "%.3f", Double(zoom))));")
     }
 
     func openFind() {
+        guard isEditingEnabled else { return }
+        pendingFind = !isReady
         guard isReady else { return }
+        if let webView { webView.window?.makeFirstResponder(webView) }
         callJS(rawScript: "window.wxNativeCanvas?.openFind();")
+    }
+
+    func focusEditor() {
+        guard canEdit else { return }
+        if let webView { webView.window?.makeFirstResponder(webView) }
+        callJS(rawScript: "window.wxNativeCanvas?.focusEditor();")
+    }
+
+    private func syncEditingEnabled() {
+        guard isReady else { return }
+        callJS(rawScript: "window.wxNativeCanvas?.setEditingEnabled(\(isEditingEnabled));")
     }
 
     private func callJS(method: String, argument: Any) {
@@ -244,6 +280,7 @@ struct WebCanvasRepresentable: NSViewRepresentable {
     @ObservedObject var controller: EditorController
     let backend: BackendClient
     var zoom: CGFloat
+    var isEditingEnabled: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator(controller: controller)
@@ -261,6 +298,7 @@ struct WebCanvasRepresentable: NSViewRepresentable {
         webView.navigationDelegate = context.coordinator
 
         let bridge = WebCanvasBridge()
+        bridge.isEditingEnabled = isEditingEnabled
         bridge.attach(webView: webView, controller: controller)
         context.coordinator.bridge = bridge
         controller.attachWebBridge(bridge)
@@ -269,6 +307,7 @@ struct WebCanvasRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.bridge?.isEditingEnabled = isEditingEnabled
         context.coordinator.bridge?.setZoom(zoom)
         let desiredOrigin = backend.baseURL.map { "\($0.absoluteString)#\(backend.desktopToken)" }
         if let desiredOrigin, !backend.desktopToken.isEmpty, context.coordinator.loadedOrigin != desiredOrigin {

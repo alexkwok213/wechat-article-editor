@@ -3745,8 +3745,8 @@ function bind() {
       const checks = [];
       const titleLen = [...title].length;
       if (!title) checks.push(['error', '未填写文章标题（发表前必填）。']);
-      else if (titleLen > 32) checks.push(['error', '标题当前 ' + titleLen + ' 字，超过微信草稿接口 32 字上限。']);
-      else checks.push(['ok', '标题长度符合规范（' + titleLen + '/32 字）。']);
+      else if (titleLen > 64) checks.push(['error', '标题当前 ' + titleLen + ' 字，超过 64 字上限。']);
+      else checks.push(['ok', '标题长度符合规范（' + titleLen + '/64 字）。']);
 
       const digestLen = [...digest].length;
       if (!digest) checks.push(['warn', '未填写文章摘要，微信将自动截取正文前段。']);

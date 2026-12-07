@@ -174,6 +174,7 @@ final class EditorController: ObservableObject {
         articleId: String? = nil,
         assets: [String]? = nil,
         webOptions: [String: Any]? = nil,
+        resetHistory: Bool = true,
         resolveImage: ((String) -> NSImage?)? = nil
     ) {
         if let theme {
@@ -191,14 +192,16 @@ final class EditorController: ObservableObject {
                 articleId: activeArticleId,
                 assets: activeAssets,
                 options: activeWebOptions,
-                resetHistory: true
+                resetHistory: resetHistory
             )
             wordCount = markdown.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || ($0.value >= 0x4E00 && $0.value <= 0x9FFF) }.count
             isDirty = false
             formatPainterActive = false
             formatPainterLocked = false
-            canUndo = false
-            canRedo = false
+            if resetHistory {
+                canUndo = false
+                canRedo = false
+            }
             return
         }
 

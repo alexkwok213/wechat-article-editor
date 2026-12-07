@@ -158,11 +158,24 @@ function initWriter() {
     return;
   }
 
+  const findBar = document.getElementById('find-bar');
+  const findInput = document.getElementById('find-input');
+  const findCount = document.getElementById('find-count');
+  const findCase = document.getElementById('find-case');
+  const findPrev = document.getElementById('find-prev');
+  const findNext = document.getElementById('find-next');
+  const replaceRow = document.getElementById('find-replace-row');
+  const replaceInput = document.getElementById('replace-input');
+  const replaceOne = document.getElementById('replace-one');
+  const replaceAll = document.getElementById('replace-all');
+  const toggleReplace = document.getElementById('find-toggle-replace');
+
   writer = window.createDocumentWriter({
     root,
     source,
     onChange() {
       updateInsertionCaret();
+      if (writer && !findBar.hidden) updateFindCount(writer.searchSummary());
       const md = source.value || '';
       const st = writer ? writer.getActiveState() : {};
       post('contentChanged', {
@@ -256,17 +269,12 @@ function initWriter() {
   updateInsertionCaret = mountInsertionCaret(root.querySelector('.tiptap-canvas'));
 
   // Wire built-in Find & Replace bar
-  const findBar = document.getElementById('find-bar');
-  const findInput = document.getElementById('find-input');
-  const findCount = document.getElementById('find-count');
-  const findCase = document.getElementById('find-case');
-  const replaceRow = document.getElementById('find-replace-row');
-  const replaceInput = document.getElementById('replace-input');
-  const toggleReplace = document.getElementById('find-toggle-replace');
   let caseSensitive = false;
 
   function updateFindCount(res) {
     findCount.textContent = res.count ? `${res.index + 1} / ${res.count}` : '0 / 0';
+    findPrev.disabled = findNext.disabled = res.count < 2;
+    replaceOne.disabled = replaceAll.disabled = res.count === 0;
   }
   function runSearch() {
     updateFindCount(writer.setSearch(findInput.value, { caseSensitive }));
@@ -275,21 +283,29 @@ function initWriter() {
     findBar.hidden = false;
     findInput.focus();
     findInput.select();
-    if (findInput.value) runSearch();
+    runSearch();
   }
   function closeFind() {
     findBar.hidden = true;
-    writer.clearSearch();
+    writer.clearSearch({ selectMatch: true });
     writer.focus();
   }
 
-  findInput.addEventListener('input', runSearch);
-  findInput.addEventListener('keydown', e => {
+  findInput.addEventListener('input', e => { if (!e.isComposing) runSearch(); });
+  findInput.addEventListener('compositionend', runSearch);
+  findBar.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
-    else if (e.key === 'Enter') { e.preventDefault(); updateFindCount(writer.findNext(e.shiftKey ? -1 : 1)); }
+    else if (e.key === 'Enter' && e.target === findInput) {
+      e.preventDefault();
+      updateFindCount(writer.findNext(e.shiftKey ? -1 : 1));
+    } else if (e.key === 'Enter' && e.target === replaceInput) {
+      e.preventDefault();
+      replaceOne.click();
+    }
   });
-  document.getElementById('find-prev').addEventListener('click', () => updateFindCount(writer.findNext(-1)));
-  document.getElementById('find-next').addEventListener('click', () => updateFindCount(writer.findNext(1)));
+  findPrev.addEventListener('click', () => updateFindCount(writer.findNext(-1)));
+  findNext.addEventListener('click', () => updateFindCount(writer.findNext(1)));
   findCase.addEventListener('click', () => {
     caseSensitive = !caseSensitive;
     findCase.setAttribute('aria-pressed', String(caseSensitive));
@@ -300,13 +316,24 @@ function initWriter() {
     toggleReplace.setAttribute('aria-expanded', String(!replaceRow.hidden));
     if (!replaceRow.hidden) replaceInput.focus();
   });
-  document.getElementById('replace-one').addEventListener('click', () => updateFindCount(writer.replaceCurrent(replaceInput.value)));
-  document.getElementById('replace-all').addEventListener('click', () => updateFindCount(writer.replaceAll(replaceInput.value)));
+  replaceOne.addEventListener('click', () => updateFindCount(writer.replaceCurrent(replaceInput.value)));
+  replaceAll.addEventListener('click', () => updateFindCount(writer.replaceAll(replaceInput.value)));
   document.getElementById('find-close').addEventListener('click', closeFind);
 
   const isNativeEditableTarget = el => Boolean(
     el && el !== source && (['INPUT', 'TEXTAREA'].includes(el.tagName) || el.closest?.('.wx-inline-field'))
   );
+
+  // Handle these before TipTap's alignment shortcuts consume the same keys.
+  const desktopShortcuts = new Map([['e', 'exportMarkdown'], ['r', 'togglePreview']]);
+  document.addEventListener('keydown', e => {
+    if (!e.metaKey || !e.shiftKey || e.altKey || e.ctrlKey || e.isComposing) return;
+    const cmd = desktopShortcuts.get(e.key.toLowerCase());
+    if (!cmd) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) post('requestCommand', { cmd });
+  }, true);
 
   document.addEventListener('keydown', e => {
     const targetEl = e.target instanceof Element ? e.target : e.target?.parentElement;
@@ -335,6 +362,7 @@ function initWriter() {
       if (payload.options) currentOptions = { ...currentOptions, ...payload.options };
       source.value = payload.markdown || '';
       writer.load({ restoreSelection: false, resetHistory: payload.resetHistory !== false });
+      if (!findBar.hidden) runSearch();
     },
     restyle(opts) {
       if (opts) currentOptions = { ...currentOptions, ...opts };
@@ -421,6 +449,13 @@ function initWriter() {
     },
     openFind() {
       openFind();
+    },
+    setEditingEnabled(enabled) {
+      document.body.inert = !enabled;
+    },
+    focusEditor() {
+      if (findBar.hidden) writer.focus();
+      else findInput.focus();
     },
     getMarkdown() {
       writer.selectSource({ pendingOnly: true });

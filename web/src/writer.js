@@ -545,10 +545,15 @@ window.createDocumentWriter = function ({
 
   function emitOutline() {
     if (!onOutlineUpdate) return;
-    const changed = outlineDoc !== editor.state.doc;
-    if (changed) {
+    let changed = !outlineDoc;
+    if (outlineDoc !== editor.state.doc) {
       outlineDoc = editor.state.doc;
-      headings = getHeadings();
+      const current = getHeadings();
+      changed = changed || current.length !== headings.length || current.some((heading, index) => {
+        const previous = headings[index];
+        return heading.text !== previous.text || heading.level !== previous.level || heading.pos !== previous.pos;
+      });
+      if (changed) headings = current;
     }
     const cursor = editor.state.selection.from;
     let activePos = -1;
@@ -1873,13 +1878,9 @@ window.createDocumentWriter = function ({
     if (source.value !== md) source.value = md;
   }
 
-  function scrollToMatch(match) {
-    if (!match) return;
-    try {
-      const domAt = editor.view.domAtPos(match.from);
-      const el = domAt.node.nodeType === Node.ELEMENT_NODE ? domAt.node : domAt.node.parentElement;
-      el?.scrollIntoView({ behavior: reduceMotion.matches ? 'auto' : 'smooth', block: 'center' });
-    } catch {}
+  function scrollToMatch() {
+    editor.view.dom.querySelector('.wx-search-match.current')
+      ?.scrollIntoView({ behavior: reduceMotion.matches ? 'auto' : 'smooth', block: 'center' });
   }
 
   function searchSummary() {
@@ -1890,8 +1891,7 @@ window.createDocumentWriter = function ({
   function setSearch(query, { caseSensitive = false, index = 0 } = {}) {
     const tr = editor.state.tr.setMeta(searchPluginKey, { query, caseSensitive, index });
     editor.view.dispatch(tr);
-    const st = searchPluginKey.getState(editor.state);
-    if (st?.results.length) scrollToMatch(st.results[st.index]);
+    scrollToMatch();
     return searchSummary();
   }
 
@@ -1901,23 +1901,23 @@ window.createDocumentWriter = function ({
     const next = (st.index + step + st.results.length) % st.results.length;
     const tr = editor.state.tr.setMeta(searchPluginKey, { index: next });
     editor.view.dispatch(tr);
-    const updated = searchPluginKey.getState(editor.state);
-    if (updated?.results.length) scrollToMatch(updated.results[updated.index]);
+    scrollToMatch();
     return searchSummary();
+  }
+
+  function replaceMatch(tr, match, replacement) {
+    if (!replacement) return tr.delete(match.from, match.to);
+    const marks = tr.doc.resolve(match.from).nodeAfter?.marks;
+    return tr.replaceWith(match.from, match.to, tr.doc.type.schema.text(replacement, marks));
   }
 
   function replaceCurrent(replacement) {
     const st = searchPluginKey.getState(editor.state);
     if (!st?.results.length) return { count: 0, index: 0 };
     const match = st.results[st.index];
-    const { state } = editor;
-    const marks = state.doc.resolve(match.from).marks();
-    const tr = state.tr;
-    if (replacement) tr.replaceWith(match.from, match.to, state.schema.text(replacement, marks));
-    else tr.delete(match.from, match.to);
-    editor.view.dispatch(tr);
-    const updated = searchPluginKey.getState(editor.state);
-    if (updated?.results.length) scrollToMatch(updated.results[updated.index]);
+    const tr = replaceMatch(editor.state.tr, match, replacement);
+    editor.view.dispatch(tr.setMeta(searchPluginKey, { after: match.from + replacement.length }));
+    scrollToMatch();
     return searchSummary();
   }
 
@@ -1928,17 +1928,18 @@ window.createDocumentWriter = function ({
     const tr = state.tr;
     const count = st.results.length;
     for (let i = st.results.length - 1; i >= 0; i--) {
-      const match = st.results[i];
-      const marks = state.doc.resolve(match.from).marks();
-      if (replacement) tr.replaceWith(match.from, match.to, state.schema.text(replacement, marks));
-      else tr.delete(match.from, match.to);
+      replaceMatch(tr, st.results[i], replacement);
     }
     editor.view.dispatch(tr);
     return { replaced: count, ...searchSummary() };
   }
 
-  function clearSearch() {
-    const tr = editor.state.tr.setMeta(searchPluginKey, { query: '', index: 0 });
+  function clearSearch({ selectMatch = false } = {}) {
+    const { state } = editor;
+    const tr = state.tr.setMeta(searchPluginKey, { query: '', index: 0 });
+    const search = searchPluginKey.getState(state);
+    const match = selectMatch ? search?.results[search.index] : null;
+    if (match) tr.setSelection(TextSelection.create(state.doc, match.from, match.to)).scrollIntoView();
     editor.view.dispatch(tr);
   }
 
@@ -2049,6 +2050,7 @@ window.createDocumentWriter = function ({
     duplicateCurrentBlock,
     deleteCurrentBlock,
     setSearch,
+    searchSummary,
     findNext,
     replaceCurrent,
     replaceAll,

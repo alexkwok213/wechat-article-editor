@@ -44,12 +44,14 @@ private final class MockBackendClient: BackendClient, @unchecked Sendable {
     var nextSaveError: NSError? = nil
     var revisionCounter = 1
     var summaryOverride: [ArticleSummary]? = nil
+    var beforeLoad: ((String) async -> Void)?
 
     override func listArticles() async throws -> [ArticleSummary] {
         summaryOverride ?? docsById.values.map { ArticleSummary(id: $0.id, title: $0.title, updatedAt: nil, revision: $0.revision) }
     }
 
     override func loadArticle(id: String) async throws -> ArticleDocument {
+        await beforeLoad?(id)
         guard let doc = docsById[id] else {
             throw NSError(domain: "MockBackend", code: 404, userInfo: [NSLocalizedDescriptionKey: "文稿不存在"])
         }
@@ -504,6 +506,100 @@ enum NativeEditorTestRunner {
             try expectEqual(model.saveStatus, "已保存到本机", "打开后状态应为已保存到本机")
             try expect(model.lastSaveError == nil, "打开成功后应清空历史保存错误")
             try expectEqual(mock.saveCallCount, 0, "打开已有文稿不应触发任何 saveArticle 调用")
+        }
+
+        await testAsync("重新点选当前文稿保留未保存的标题和源码") {
+            let mock = MockBackendClient()
+            mock.docsById["same"] = ArticleDocument(id: "same", title: "原稿", markdown: "旧正文")
+            let model = WorkspaceModel(backend: mock)
+            model.editorMode = 1
+            await model.openArticle(id: "same")
+            model.currentDoc.title = "新标题"
+            model.sourceMarkdown = "未自动保存的正文"
+            model.scheduleAutoSave()
+
+            await model.openArticle(id: "same")
+            try expectEqual(model.currentDoc.title, "新标题")
+            try expectEqual(model.sourceMarkdown, "未自动保存的正文")
+            try expect(model.hasUnsavedChanges, "重新点选不应清空待保存状态")
+        }
+
+        await testAsync("切换文稿保存在目标打开期间对原稿的最后一次输入") {
+            let mock = MockBackendClient()
+            mock.docsById["old"] = ArticleDocument(id: "old", title: "原稿", markdown: "旧正文")
+            mock.docsById["next"] = ArticleDocument(id: "next", title: "另一篇", markdown: "另一篇正文")
+            let model = WorkspaceModel(backend: mock)
+            model.editorMode = 1
+            await model.openArticle(id: "old")
+            var resumeLoad: CheckedContinuation<Void, Never>?
+            var opening: Task<Void, Never>?
+            await withCheckedContinuation { started in
+                mock.beforeLoad = { id in
+                    guard id == "next" else { return }
+                    await withCheckedContinuation {
+                        resumeLoad = $0
+                        started.resume()
+                    }
+                }
+                opening = Task { await model.openArticle(id: "next") }
+            }
+            model.sourceMarkdown = "等待打开期间又输入的内容"
+            model.scheduleAutoSave()
+            resumeLoad?.resume()
+            await opening?.value
+            try expectEqual(model.currentDoc.id, "next")
+            try expectEqual(mock.docsById["old"]?.markdown, "等待打开期间又输入的内容")
+        }
+
+        await testAsync("快速选择两个文稿时，较慢的旧回执不能覆盖最后选择") {
+            let mock = MockBackendClient()
+            for id in ["start", "slow", "last"] {
+                mock.docsById[id] = ArticleDocument(id: id, title: id, markdown: id)
+            }
+            let model = WorkspaceModel(backend: mock)
+            await model.openArticle(id: "start")
+            var resumeLoad: CheckedContinuation<Void, Never>?
+            var opening: Task<Void, Never>?
+            await withCheckedContinuation { started in
+                mock.beforeLoad = { id in
+                    guard id == "slow" else { return }
+                    await withCheckedContinuation {
+                        resumeLoad = $0
+                        started.resume()
+                    }
+                }
+                opening = Task { await model.openArticle(id: "slow") }
+            }
+            await model.openArticle(id: "last")
+            resumeLoad?.resume()
+            await opening?.value
+            try expectEqual(model.currentDoc.id, "last")
+        }
+
+        await testAsync("预览及源码只读往返保留正文桥接和撤销状态") {
+            let model = WorkspaceModel(backend: MockBackendClient())
+            let bridge = WebCanvasBridge()
+            model.editor.loadMarkdown("正文")
+            model.editor.attachWebBridge(bridge)
+            model.editor.canUndo = true
+            await model.switchEditorMode(to: 2)
+            await model.switchEditorMode(to: 0)
+            try expect(model.editor.webBridge === bridge, "返回预览前的画布")
+            try expect(model.editor.canUndo, "预览往返后还能撤销")
+            await model.switchEditorMode(to: 1)
+            await model.switchEditorMode(to: 0)
+            try expect(model.editor.webBridge === bridge, "返回源码前的画布")
+            try expect(model.editor.canUndo, "源码只读往返后还能撤销")
+        }
+
+        test("关闭专注模式恢复原先的侧栏组合") {
+            let model = WorkspaceModel(backend: MockBackendClient())
+            model.showLeftSidebar = false
+            model.showRightInspector = true
+            model.toggleFocusMode()
+            try expect(!model.showLeftSidebar && !model.showRightInspector, "专注模式隐藏两侧")
+            model.toggleFocusMode()
+            try expect(!model.showLeftSidebar && model.showRightInspector, "退出后恢复进入前的布局")
         }
 
         await testAsync("自动保存不能取消自己的网络请求") {

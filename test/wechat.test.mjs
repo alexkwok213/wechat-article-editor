@@ -150,8 +150,8 @@ test('refuses invalid or stale inputs before draft mutation and shrinks oversize
   const f = await fixture(t), wx = f.client();
   assert.deepEqual(f.client({}).account(), { configured: false });
   await assert.rejects(wx.draft('one', 'stale'), e => e.status === 409);
-  f.doc.title = '测'.repeat(33);
-  await assert.rejects(wx.draft('one'), /32/);
+  f.doc.title = '测'.repeat(65);
+  await assert.rejects(wx.draft('one'), /标题最多 64 字/);
   f.doc.title = '标题';
   for (const html of ['<p>' + '字'.repeat(20000) + '</p>', '<script>alert(1)</script>', '<img src="https://other.invalid/file">']) {
     f.rendered.html = html;
@@ -354,6 +354,14 @@ test('uploads a new draft only after WeChat rejects the old draft ID as missing'
   assert.equal((await wx.draft('one','r2')).mediaId,'draft-2');
   assert.equal(f.count('draft/update'),1);
   assert.equal(f.count('draft/add'),2);
+});
+
+test('sends a 64-character title in full', async t => {
+  const f = await fixture(t), wx = f.client();
+  f.doc.title = '文'.repeat(64);
+  assert.equal((await wx.draft('one', 'r1')).state, 'draft');
+  const draft = f.calls.find(call => call.route === 'draft/add');
+  assert.equal(draft.json.articles[0].title, f.doc.title);
 });
 
 test('compares interactive tags in WeChat’s returned draft and preserves the receipt when a read fails', async t => {

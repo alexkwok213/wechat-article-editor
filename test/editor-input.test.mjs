@@ -838,6 +838,141 @@ test('embedded canvas deletes only the chosen divider and saves the change', {sk
   `, false, true);
 });
 
+test('embedded canvas selects the active search result when closing Find', {skip:process.platform !== 'darwin'}, async t => {
+  await editorProbe(t, {title:'正文查找', markdown:'第一段有命中。\n\n第二段有命中。'}, `
+    const api = window.wxNativeCanvas;
+    const editor = document.querySelector('.ProseMirror').editor;
+    const findBar = document.querySelector('#find-bar');
+    const find = document.querySelector('#find-input');
+    const count = () => document.querySelector('#find-count').textContent;
+    const key = (target, key, more = {}) => target.dispatchEvent(new KeyboardEvent('keydown',
+      {key, bubbles:true, cancelable:true, ...more}));
+    const failures = [];
+    const check = (ok, label) => { if (!ok) failures.push(label); };
+
+    api.openFind();
+    find.value = '命中';
+    find.dispatchEvent(new Event('input', {bubbles:true}));
+    check(count() === '1 / 2', '输入关键词后回显命中数');
+    key(find, 'Enter', {isComposing:true});
+    check(count() === '1 / 2', '中文选字时的回车不跳到下一条');
+    key(find, 'Enter');
+    check(count() === '2 / 2', '回车移到第二条');
+    key(find, 'Escape');
+    const {from, to} = editor.state.selection;
+    check(findBar.hidden, 'Esc 关闭查找栏');
+    check(editor.state.doc.textBetween(from, to) === '命中' && from > editor.state.doc.firstChild.nodeSize,
+      '关闭后选中第二处匹配，能够紧接着编辑');
+
+    api.openFind();
+    document.querySelector('#find-toggle-replace').click();
+    const replacement = document.querySelector('#replace-input');
+    key(replacement, 'Escape');
+    check(findBar.hidden, '替换输入框内也可以按 Esc 关闭');
+
+    api.openFind();
+    api.loadDocument({articleId:'another', markdown:'新文稿没有同样的内容。'});
+    check(count() === '0 / 0', '切换文稿后更新查找结果');
+    return JSON.stringify(failures);
+  `, false, true);
+});
+
+test('embedded canvas preserves literal search ranges and formatting during replacement', {skip:process.platform !== 'darwin'}, async t => {
+  await editorProbe(t, {title:'精确替换', markdown:'头 **重点** 尾。\n\nİa 与 a。\n\n换行前\n换行后。\n\n词 词。'}, `
+    const api = window.wxNativeCanvas;
+    const find = document.querySelector('#find-input');
+    const replace = document.querySelector('#replace-input');
+    const count = () => document.querySelector('#find-count').textContent;
+    const failures = [];
+    const check = (ok, label) => { if (!ok) failures.push(label); };
+    const query = term => {
+      find.value = term;
+      find.dispatchEvent(new Event('input', {bubbles:true}));
+    };
+    const apply = (value, all = false) => {
+      replace.value = value;
+      document.querySelector(all ? '#replace-all' : '#replace-one').click();
+      return api.getMarkdown();
+    };
+
+    api.openFind();
+    document.querySelector('#find-toggle-replace').click();
+    query('前换');
+    check(count() === '0 / 0', '单行查找不应拼接硬换行的两端');
+
+    query('重点');
+    check(apply('替换').includes('头 **替换** 尾。'), '整段粗体文字被替换后保留粗体');
+
+    query('a');
+    check(count() === '1 / 2', '忽略大小写的查找命中两个英文字母');
+    check(apply('z', true).includes('İz 与 z。'), '查找前方的 Unicode 字符不应移位替换范围');
+
+    query('词');
+    check(apply('新词').includes('新词 词。'), '第一次替换第一处命中');
+    check(apply('新词').includes('新词 新词。'), '替换内容含关键词时第二次应推进到下一处');
+    return JSON.stringify(failures);
+  `, false, true);
+});
+
+test('embedded canvas restores the native Markdown export and preview shortcuts without changing alignment', {skip:process.platform !== 'darwin'}, async t => {
+  await editorProbe(t, {title:'原生快捷键', markdown:'这段文字保持原来的对齐。'}, `
+    const canvas = document.querySelector('.ProseMirror');
+    const commands = [];
+    const failures = [];
+    Object.defineProperty(window, 'webkit', {configurable:true, value:{messageHandlers:{wxCanvas:{postMessage(body) {
+      if (body.type === 'requestCommand') commands.push(body.cmd);
+    }}}}});
+    canvas.editor.commands.setTextSelection(2);
+    for (const key of ['E', 'R']) {
+      canvas.dispatchEvent(new KeyboardEvent('keydown', {key, metaKey:true, shiftKey:true, bubbles:true, cancelable:true}));
+    }
+    if (commands.join(',') !== 'exportMarkdown,togglePreview') failures.push('导出和预览应交给原生窗口处理');
+    if (!['', 'left'].includes(canvas.firstElementChild.style.textAlign)) failures.push('导出或预览快捷键不应更改对齐');
+    return JSON.stringify(failures);
+  `, false, true);
+});
+
+test('embedded canvas preserves outline positions without retransmitting unchanged headings while typing', {skip:process.platform !== 'darwin'}, async t => {
+  const markdown = Array.from({length:120}, (_, i) => '## 第 ' + (i + 1) + ' 节\n\n段落内容').join('\n\n');
+  await editorProbe(t, {title:'长文大纲', markdown}, `
+    const api = window.wxNativeCanvas;
+    const editor = document.querySelector('.ProseMirror').editor;
+    const outlines = [];
+    const failures = [];
+    Object.defineProperty(window, 'webkit', {configurable:true, value:{messageHandlers:{wxCanvas:{postMessage(body) {
+      if (body.type === 'outlineChanged') outlines.push(body);
+    }}}}});
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    outlines.length = 0;
+    for (let i = 0; i < 12; i++) editor.commands.insertContent('字');
+    api.getMarkdown();
+    if (outlines.length) failures.push('末段输入不应重复发送 120 条完全相同的标题');
+    editor.commands.setTextSelection(2);
+    if (outlines.at(-1)?.activePos !== 0) failures.push('跨章节时仍应回传活动标题');
+    editor.commands.insertContent('新');
+    api.getMarkdown();
+    if (!outlines.at(-1)?.headings[0].text.includes('新')) failures.push('修改标题时仍应更新大纲');
+    return JSON.stringify(failures);
+  `, false, true);
+});
+
+test('embedded canvas preserves undo when the hidden canvas stops accepting input', {skip:process.platform !== 'darwin'}, async t => {
+  await editorProbe(t, {title:'画布焦点', markdown:'原文。'}, `
+    const api = window.wxNativeCanvas;
+    const editor = document.querySelector('.ProseMirror').editor;
+    const failures = [];
+    editor.commands.insertContent('新');
+    api.setEditingEnabled?.(false);
+    if (!document.body.inert) failures.push('隐去画布时应从键盘和辅助功能的操作范围移除');
+    if (!api.getMarkdown().includes('新')) failures.push('隐藏期间仍可读取已输入的正文');
+    api.setEditingEnabled?.(true);
+    if (document.body.inert) failures.push('回到编辑后应恢复键盘焦点');
+    api.undo();
+    if (api.getMarkdown().trim() !== '原文。') failures.push('往返后仍可撤销正文修改');
+    return JSON.stringify(failures);
+  `, false, true);
+});
+
 test('Mac canvas applies document styles across paragraphs and consumes component slash commands', {skip:process.platform !== 'darwin'}, async t => {
   await editorProbe(t, {title:'样式与组件', markdown:'第一段\n\n第二段'}, `
     const api = window.wxNativeCanvas;

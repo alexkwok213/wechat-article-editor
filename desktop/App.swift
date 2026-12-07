@@ -11,6 +11,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     private var guideWindow: NSWindow?
     private var classicWindow: NSWindow?
     private var pendingManuscript: URL?
+    private var pendingExport: (filename: String, content: String)?
     private var readyForManuscripts = false
     private var openingManuscript = false
     private var quitting = false
@@ -82,7 +83,13 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     func windowDidEndSheet(_ notification: Notification) {
-        Task { openPendingManuscript() }
+        Task {
+            if let pendingExport, window.attachedSheet == nil {
+                self.pendingExport = nil
+                exportTextFile(filename: pendingExport.filename, content: pendingExport.content)
+            }
+            openPendingManuscript()
+        }
     }
 
     private func openPendingManuscript() {
@@ -123,7 +130,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     private func exportTextFile(filename: String, content: String) {
-        guard window.attachedSheet == nil else { return }
+        guard window.attachedSheet == nil else {
+            pendingExport = (filename, content)
+            return
+        }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = filename
         if filename.lowercased().hasSuffix(".html") {
@@ -176,7 +186,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     @objc private func menuSaveSnapshot() { workspace.saveSnapshot(silent: false) }
     @objc private func menuOpenHistory() { workspace.showHistorySheet = true }
     @objc private func menuRevealArticlesFolder() { workspace.revealArticlesFolderInFinder() }
-    @objc private func menuExportMarkdown() { workspace.exportMarkdownFile() }
+    @objc private func menuExportMarkdown() { Task { await workspace.exportMarkdownFile() } }
     @objc private func menuExportHTML() { Task { await workspace.exportHTMLFile() } }
     @objc private func menuFind() { workspace.openFindInterface() }
     @objc private func menuCopyTitle() { workspace.copyTitle() }
@@ -230,10 +240,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     @objc private func menuAlignCenter() { workspace.editor.applyAlignment(.center) }
     @objc private func menuAlignRight() { workspace.editor.applyAlignment(.right) }
     @objc private func menuAlignJustify() { workspace.editor.applyAlignment(.justified) }
-    @objc private func menuTogglePreview() {
-        let next = workspace.editorMode == 2 ? 0 : 2
-        Task { await workspace.switchEditorMode(to: next) }
-    }
+    @objc private func menuTogglePreview() { Task { await workspace.togglePreviewMode() } }
     @objc private func menuToggleSource() {
         let next = workspace.editorMode == 1 ? 0 : 1
         Task { await workspace.switchEditorMode(to: next) }

@@ -56,7 +56,9 @@ final class WorkspaceModel: ObservableObject {
     @Published var sourceMarkdown: String = ""
     @Published var saveStatus: String = "正在连接本地服务…"
     @Published var lastSaveError: String? = nil
-    @Published var editorMode: Int = 0       // 0 = WebKit 画布, 1 = Markdown 源码, 2 = 微信预览
+    @Published var editorMode: Int = 0 {     // 0 = WebKit 画布, 1 = Markdown 源码, 2 = 微信预览
+        didSet { editor.webBridge?.isEditingEnabled = editorMode == 0 }
+    }
     @Published var previewHTML: String = ""
     @Published var previewError: String?
     private var previewRequest = 0
@@ -64,6 +66,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var showLeftSidebar: Bool = true
     @Published var showRightInspector: Bool = true
     @Published var focusMode: Bool = false
+    private var sidebarsBeforeFocus = (left: true, right: true)
     @Published var templateTab = 2
     @Published var leftTab: Int = 1          // 0 = 大纲, 1 = 文稿, 2 = 模板, 3 = 图片, 4 = 收藏
     @Published var rightTab: Int = 0         // 0 = 格式, 1 = 文稿
@@ -76,6 +79,8 @@ final class WorkspaceModel: ObservableObject {
     private var pendingSaveAfterCurrent: Bool = false
     private var saveWaiters: [CheckedContinuation<Bool, Never>] = []
     private var editGeneration = 0
+    private var articleOpenRequest = 0
+    private var modeRequest = 0
 
     // Full parity state
     @Published var catalog: CatalogResponse?
@@ -166,6 +171,10 @@ final class WorkspaceModel: ObservableObject {
                 self.pickAndUploadImage()
             case "link":
                 self.showHyperlinkSheet = true
+            case "exportMarkdown":
+                Task { await self.exportMarkdownFile() }
+            case "togglePreview":
+                Task { await self.togglePreviewMode() }
             case "effect":
                 self.openComponentLibrary()
             case "wechat":
@@ -280,26 +289,34 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func switchEditorMode(to nextMode: Int) async {
+        modeRequest += 1
+        let request = modeRequest
         guard nextMode != editorMode else { return }
         if editorMode == 0 {
+            let articleID = currentDoc.id
             let md = await editor.flushPendingWebSync()
+            guard request == modeRequest, articleID == currentDoc.id else { return }
             if md != currentDoc.markdown { scheduleAutoSave() }
             currentDoc.markdown = md
             sourceMarkdown = md
-            editor.detachTextView()
-            editor.detachWebBridge()
         } else if editorMode == 1 {
             currentDoc.markdown = sourceMarkdown
         }
         editorMode = nextMode
         if nextMode == 0 {
-            editor.loadMarkdown(
-                currentDoc.markdown,
-                theme: activeTheme,
-                articleId: currentDoc.id,
-                assets: currentDoc.assets ?? [],
-                webOptions: webRenderOptions
-            ) { [weak self] src in self?.imageCache[src] }
+            if editor.exportMarkdown() != currentDoc.markdown {
+                editor.loadMarkdown(
+                    currentDoc.markdown,
+                    theme: activeTheme,
+                    articleId: currentDoc.id,
+                    assets: currentDoc.assets ?? [],
+                    webOptions: webRenderOptions,
+                    resetHistory: false
+                ) { [weak self] src in self?.imageCache[src] }
+            } else {
+                editor.restyleDocument(theme: activeTheme, webOptions: webRenderOptions) { [weak self] src in self?.imageCache[src] }
+            }
+            editor.webBridge?.focusEditor()
         } else if nextMode == 1 {
             sourceMarkdown = currentDoc.markdown
         } else if nextMode == 2 {
@@ -313,14 +330,19 @@ final class WorkspaceModel: ObservableObject {
         return editor.exportMarkdown()
     }
 
+    func togglePreviewMode() async {
+        await switchEditorMode(to: editorMode == 2 ? 0 : 2)
+    }
+
     func toggleFocusMode() {
         focusMode.toggle()
         if focusMode {
+            sidebarsBeforeFocus = (showLeftSidebar, showRightInspector)
             showLeftSidebar = false
             showRightInspector = false
         } else {
-            showLeftSidebar = true
-            showRightInspector = true
+            showLeftSidebar = sidebarsBeforeFocus.left
+            showRightInspector = sidebarsBeforeFocus.right
         }
     }
 
@@ -411,14 +433,18 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func openArticle(id: String) async {
-        if id != currentDoc.id {
-            guard await flushPendingSaveBeforeSwitch() else { return }
-        }
+        articleOpenRequest += 1
+        let request = articleOpenRequest
+        let previousID = currentDoc.id
+        guard id != previousID else { return }
         do {
             let doc = try await backend.loadArticle(id: id)
+            guard request == articleOpenRequest, currentDoc.id == previousID,
+                  await flushPendingSaveBeforeSwitch(),
+                  request == articleOpenRequest, currentDoc.id == previousID else { return }
             await displayArticle(doc)
         } catch {
-            isLoadingArticle = false
+            guard request == articleOpenRequest, currentDoc.id == previousID else { return }
             saveStatus = "打开失败：\(error.localizedDescription)"
         }
     }
@@ -678,11 +704,20 @@ final class WorkspaceModel: ObservableObject {
     func reloadFromDiskAfterConflict() async {
         let id = currentDoc.id
         guard !id.isEmpty else { return }
-        hasExternalConflict = false
-        hasUnsavedChanges = false
-        editor.isDirty = false
-        await openArticle(id: id)
-        showToast("已载入磁盘最新版本")
+        articleOpenRequest += 1
+        let request = articleOpenRequest
+        let generation = editGeneration
+        do {
+            let doc = try await backend.loadArticle(id: id)
+            guard request == articleOpenRequest, currentDoc.id == id, editGeneration == generation else { return }
+            saveTask?.cancel()
+            saveTask = nil
+            hasExternalConflict = false
+            await displayArticle(doc)
+            showToast("已载入磁盘最新版本")
+        } catch {
+            showToast("打开失败：\(error.localizedDescription)")
+        }
     }
 
     func addCustomColor(_ hex: String) {
@@ -811,8 +846,11 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
-    func exportMarkdownFile() {
-        let md = currentMarkdownForInspection()
+    func exportMarkdownFile() async {
+        let articleID = currentDoc.id
+        let mode = editorMode
+        let md = mode == 0 ? await editor.flushPendingWebSync() : currentMarkdownForInspection()
+        guard articleID == currentDoc.id, mode == editorMode else { return }
         let base = currentDoc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "article" : currentDoc.title
         onExportTextFile?("\(base).md", md)
     }
@@ -1031,8 +1069,7 @@ final class WorkspaceModel: ObservableObject {
         if editorMode != 0 {
             Task {
                 await switchEditorMode(to: 0)
-                try? await Task.sleep(nanoseconds: 80_000_000)
-                editor.openFindBar()
+                if editorMode == 0 { editor.openFindBar() }
             }
         } else {
             editor.openFindBar()
@@ -1537,13 +1574,11 @@ struct NativeEditorView: View {
                     PagesToolbarIconButton(icon: "arrow.uturn.backward", active: false, helpText: "撤销 (⌘Z)") {
                         model.editor.undo()
                     }
-                    .disabled(!model.editor.canUndo)
-                    .opacity(model.editor.canUndo ? 1 : 0.35)
+                    .disabled(model.editorMode != 0 || !model.editor.canUndo)
                     PagesToolbarIconButton(icon: "arrow.uturn.forward", active: false, helpText: "重做 (⇧⌘Z)") {
                         model.editor.redo()
                     }
-                    .disabled(!model.editor.canRedo)
-                    .opacity(model.editor.canRedo ? 1 : 0.35)
+                    .disabled(model.editorMode != 0 || !model.editor.canRedo)
                 }
 
                 VStack(alignment: .leading, spacing: 1) {
@@ -1731,6 +1766,98 @@ struct NativeEditorView: View {
             PagesTheme.canvasBackdrop
                 .ignoresSafeArea()
 
+            VStack(spacing: 0) {
+                if model.hasExternalConflict {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(PagesTheme.amberText)
+                        Text("这篇文稿已在外部更新，当前保留了你的修改")
+                            .font(.caption.weight(.medium))
+                        Spacer()
+                        Button("另存为新稿") { Task { await model.saveConflictAsCopy() } }
+                            .editorActionStyle()
+                            .pagesCursor(.pointingHand)
+                        Button("载入最新版") { Task { await model.reloadFromDiskAfterConflict() } }
+                            .editorActionStyle(prominent: true)
+                            .pagesCursor(.pointingHand)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(PagesTheme.amberSoft)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("输入文章标题", text: Binding(
+                        get: { model.currentDoc.title },
+                        set: {
+                            guard $0 != model.currentDoc.title else { return }
+                            model.currentDoc.title = $0
+                            model.scheduleAutoSave()
+                        }
+                    ), axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...3)
+                        .font(.system(size: 28, weight: .semibold))
+                    HStack(spacing: 10) {
+                        TextField("作者署名", text: Binding(
+                            get: { model.currentDoc.author ?? "" },
+                            set: {
+                                guard $0 != (model.currentDoc.author ?? "") else { return }
+                                model.currentDoc.author = $0
+                                model.scheduleAutoSave()
+                            }
+                        ))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: 160)
+                        Spacer()
+                        Button("文稿设置", systemImage: "slider.horizontal.3") {
+                            model.showRightInspector = true
+                            model.rightTab = 1
+                        }
+                        .editorActionStyle()
+                        .controlSize(.small)
+                    }
+                    Divider().opacity(0.6)
+                }
+                .padding(.leading, model.editorMode == 0 ? 64 : 44)
+                .padding(.trailing, 32)
+                .padding(.top, 28)
+                .padding(.bottom, 8)
+
+                ZStack {
+                    if model.backend.baseURL != nil {
+                        WebCanvasRepresentable(controller: model.editor, backend: model.backend, zoom: model.zoom,
+                                               isEditingEnabled: model.editorMode == 0)
+                            .accessibilityHidden(model.editorMode != 0)
+                    }
+                    if model.editorMode == 1 || model.backend.baseURL == nil {
+                        TextEditor(text: Binding(
+                            get: { model.sourceMarkdown },
+                            set: {
+                                guard $0 != model.sourceMarkdown else { return }
+                                model.sourceMarkdown = $0
+                                model.scheduleAutoSave()
+                            }
+                        ))
+                        .font(.system(size: 14, design: .monospaced))
+                        .padding(.horizontal, 40)
+                        .padding(.vertical, 12)
+                    }
+                }
+            }
+            .frame(maxWidth: 740, maxHeight: .infinity)
+            .background(model.editorMode == 0 ? Color.white : Color(nsColor: .textBackgroundColor))
+            .environment(\.colorScheme, model.editorMode == 0 ? .light : systemColorScheme)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(PagesTheme.hairline, lineWidth: 0.75))
+            .shadow(color: .black.opacity(0.09), radius: 18, y: 6)
+            .padding(.top, 20)
+            .padding(.bottom, 12)
+            .padding(.horizontal, 20)
+            .opacity(model.editorMode == 2 ? 0 : 1)
+            .allowsHitTesting(model.editorMode != 2)
+            .accessibilityHidden(model.editorMode == 2)
+
             if model.editorMode == 2 {
                 if let error = model.previewError {
                     ContentUnavailableView {
@@ -1746,93 +1873,9 @@ struct NativeEditorView: View {
                 } else {
                     WechatPreviewWebView(html: model.previewHTML)
                 }
-            } else {
-                VStack(spacing: 0) {
-                    if model.hasExternalConflict {
-                        HStack(spacing: 10) {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(PagesTheme.amberText)
-                            Text("这篇文稿已在外部更新，当前保留了你的修改")
-                                .font(.caption.weight(.medium))
-                            Spacer()
-                            Button("另存为新稿") { Task { await model.saveConflictAsCopy() } }
-                                .editorActionStyle()
-                                .pagesCursor(.pointingHand)
-                            Button("载入最新版") { Task { await model.reloadFromDiskAfterConflict() } }
-                                .editorActionStyle(prominent: true)
-                                .pagesCursor(.pointingHand)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(PagesTheme.amberSoft)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        TextField("输入文章标题", text: Binding(
-                            get: { model.currentDoc.title },
-                            set: {
-                                guard $0 != model.currentDoc.title else { return }
-                                model.currentDoc.title = $0
-                                model.scheduleAutoSave()
-                            }
-                        ), axis: .vertical)
-                            .textFieldStyle(.plain)
-                            .lineLimit(1...3)
-                            .font(.system(size: 28, weight: .semibold))
-                        HStack(spacing: 10) {
-                            TextField("作者署名", text: Binding(
-                                get: { model.currentDoc.author ?? "" },
-                                set: {
-                                    guard $0 != (model.currentDoc.author ?? "") else { return }
-                                    model.currentDoc.author = $0
-                                    model.scheduleAutoSave()
-                                }
-                            ))
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: 160)
-                            Spacer()
-                            Button("文稿设置", systemImage: "slider.horizontal.3") {
-                                model.showRightInspector = true
-                                model.rightTab = 1
-                            }
-                            .editorActionStyle()
-                            .controlSize(.small)
-                        }
-                        Divider().opacity(0.6)
-                    }
-                    .padding(.leading, model.editorMode == 0 ? 64 : 44)
-                    .padding(.trailing, 32)
-                    .padding(.top, 28)
-                    .padding(.bottom, 8)
-
-                    if model.editorMode == 1 || model.backend.baseURL == nil {
-                        TextEditor(text: Binding(
-                            get: { model.sourceMarkdown },
-                            set: {
-                                guard $0 != model.sourceMarkdown else { return }
-                                model.sourceMarkdown = $0
-                                model.scheduleAutoSave()
-                            }
-                        ))
-                            .font(.system(size: 14, design: .monospaced))
-                            .padding(.horizontal, 40)
-                            .padding(.vertical, 12)
-                    } else {
-                        WebCanvasRepresentable(controller: model.editor, backend: model.backend, zoom: model.zoom)
-                    }
-                }
-                .frame(maxWidth: 740, maxHeight: .infinity)
-                .background(model.editorMode == 0 ? Color.white : Color(nsColor: .textBackgroundColor))
-                .environment(\.colorScheme, model.editorMode == 0 ? .light : systemColorScheme)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(PagesTheme.hairline, lineWidth: 0.75))
-                .shadow(color: .black.opacity(0.09), radius: 18, y: 6)
-                .padding(.top, 20)
-                .padding(.bottom, 12)
-                .padding(.horizontal, 20)
             }
 
-            if model.editor.formatPainterActive {
+            if model.editorMode == 0 && model.editor.formatPainterActive {
                 HStack(spacing: 8) {
                     Image(systemName: "paintbrush.fill")
                         .font(.system(size: 11))
