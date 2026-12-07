@@ -1,7 +1,7 @@
 'use strict';
 
 import { splitParagraphStyles, withParagraphStyles, namedParagraph } from '../../lib/paragraph-styles.mjs';
-import { effectPattern } from '../../lib/effects.mjs';
+import { effectPattern, imageRowLine, alertKind } from '../../lib/effects.mjs';
 
 export const FONT_STACKS = {
   sans: "system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif",
@@ -19,7 +19,7 @@ export const FONT_STACKS = {
 const ALIGN_RE = /^:::align (left|center|right|justify)$/;
 const IMAGE_RE = /^!\[([^\]]*)\]\((.+)\)$/;
 const HEADING_RE = /^(#{1,6})\s+(.+)$/;
-const LIST_RE = /^([-+*]|\d+\.)\s+(.*)$/;
+const LIST_RE = /^([-+*]|\d+\.)(?:\s+(.*))?$/;
 const SEP_RE = /^(?:-{3,}|\*{3,}|_{3,})$/;
 const FENCE_RE = /^(`{3,}|~{3,})(.*)$/;
 const BLANK_LINE = '\u200b';
@@ -176,6 +176,15 @@ export function markdownToTiptap(source = '') {
       while (i < lines.length && lines[i].trim() !== ':::') i++;
       if (i < lines.length) i++;
       const rawBlock = lines.slice(startIdx, i).join('\n');
+      if (s === ':::image-row' && lines[i - 1]?.trim() === ':::') {
+        const images = lines.slice(startIdx + 1, i - 1).map(line => line.trim()).filter(Boolean).map(line => imageRowLine.exec(line));
+        if (images.length && images.every(Boolean)) {
+          content.push({ type: 'wechatImageRow', content: images.map(([, caption, reference, textAlign]) => ({
+            type: 'wechatImage', attrs: { caption, src: reference.trim().replace(/^<(.+)>$/, '$1'), textAlign: textAlign || null }
+          })) });
+          continue;
+        }
+      }
       content.push({
         type: 'wechatComponent',
         attrs: { name: directive ? directive[1] : 'raw', raw: rawBlock }
@@ -231,7 +240,7 @@ export function markdownToTiptap(source = '') {
       i++;
       const caption = img[1];
       const src = img[2].trim().replace(/^<(.+)>$/, '$1');
-      content.push({ type: 'wechatImage', attrs: { src, caption } });
+      content.push({ type: 'wechatImage', attrs: withAlign({ src, caption }) });
       continue;
     }
 
@@ -246,9 +255,11 @@ export function markdownToTiptap(source = '') {
       while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
         quoteLines.push(lines[i++].trim().replace(/^>\s?/, ''));
       }
-      const inlineContent = parseLinesToInline(quoteLines);
+      const kind = alertKind(quoteLines[0]);
+      const inlineContent = parseLinesToInline(kind ? quoteLines.slice(1) : quoteLines);
       content.push({
         type: 'blockquote',
+        ...(kind ? {attrs: {alertKind: kind}} : {}),
         content: [{
           type: 'paragraph',
           ...(align ? { attrs: { textAlign: align } } : {}),
@@ -260,27 +271,44 @@ export function markdownToTiptap(source = '') {
 
     const li = LIST_RE.exec(s);
     if (li) {
-      const ordered = /\d/.test(li[1]);
-      const pattern = ordered ? /^(\d+)\.\s+(.*)$/ : /^([-+*])\s+(.*)$/;
-      const start = ordered ? parseInt(li[1], 10) : 1;
-      const items = [];
-      while (i < lines.length && pattern.test(lines[i].trim())) {
-        const m = lines[i++].trim().match(pattern);
-        const inlineContent = parseInline(m[2]);
-        items.push({
-          type: 'listItem',
-          content: [{
-            type: 'paragraph',
-            ...(align ? { attrs: { textAlign: align } } : {}),
-            ...(inlineContent.length ? { content: inlineContent } : {})
-          }]
-        });
-      }
-      content.push({
-        type: ordered ? 'orderedList' : 'bulletList',
-        ...(ordered && start !== 1 ? { attrs: { start } } : {}),
-        content: items
-      });
+      const anyList = /^(\s*)([-+*]|(\d+)\.)(?:\s+(.*))?$/;
+      const parseListAt = (minIndent, expectedOrdered) => {
+        const items = [];
+        let start = 1;
+        let isFirst = true;
+        while (i < lines.length) {
+          const m = anyList.exec(lines[i]);
+          if (!m) break;
+          const indent = m[1].replace(/\t/g, '  ').length;
+          const isOrd = Boolean(m[3]);
+          if (indent < minIndent) break;
+          if (indent === minIndent && isOrd !== expectedOrdered) break;
+          if (indent > minIndent) {
+            if (!items.length) break;
+            items[items.length - 1].content.push(parseListAt(indent, isOrd));
+            continue;
+          }
+          if (isFirst && isOrd) start = parseInt(m[3], 10);
+          isFirst = false;
+          i++;
+          const inlineContent = parseInline(m[4] || '');
+          items.push({
+            type: 'listItem',
+            content: [{
+              type: 'paragraph',
+              ...(align ? { attrs: { textAlign: align } } : {}),
+              ...(inlineContent.length ? { content: inlineContent } : {})
+            }]
+          });
+        }
+        return {
+          type: expectedOrdered ? 'orderedList' : 'bulletList',
+          ...(expectedOrdered && start !== 1 ? { attrs: { start } } : {}),
+          content: items
+        };
+      };
+      const baseIndent = (raw.match(/^\s*/)?.[0] || '').replace(/\t/g, '  ').length;
+      content.push(parseListAt(baseIndent, /\d/.test(li[1])));
       continue;
     }
 
@@ -399,23 +427,31 @@ function serializeBlock(node, index, all, styles) {
     }
     case 'blockquote': {
       const lines = (node.content || []).flatMap(p => serializeInline(p.content).split('\n'));
+      if (node.attrs?.alertKind) lines.unshift('[!' + node.attrs.alertKind + ']');
       const md = lines.map(line => '> ' + line).join('\n');
       return wrapAlign(md, align);
     }
-    case 'bulletList': {
-      const md = (node.content || []).map(item => {
-        const text = (item.content || []).map(p => serializeInline(p.content)).join(' ');
-        return '- ' + text;
-      }).join('\n');
-      return wrapAlign(md, align);
-    }
+    case 'bulletList':
     case 'orderedList': {
-      const start = Number(node.attrs?.start || 1);
-      const md = (node.content || []).map((item, idx) => {
-        const text = (item.content || []).map(p => serializeInline(p.content)).join(' ');
-        return `${start + idx}. ${text}`;
-      }).join('\n');
-      return wrapAlign(md, align);
+      const serializeList = (listNode, indent = '') => {
+        const ordered = listNode.type === 'orderedList';
+        const start = Number(listNode.attrs?.start || 1);
+        return (listNode.content || []).map((item, idx) => {
+          const prefix = ordered ? `${start + idx}. ` : '- ';
+          const textParts = [];
+          const subLists = [];
+          for (const child of item.content || []) {
+            if (child.type === 'bulletList' || child.type === 'orderedList') {
+              subLists.push(serializeList(child, indent + '  '));
+            } else {
+              textParts.push(serializeInline(child.content));
+            }
+          }
+          const head = indent + prefix + textParts.join(' ');
+          return subLists.length ? [head, ...subLists].join('\n') : head;
+        }).join('\n');
+      };
+      return wrapAlign(serializeList(node), align);
     }
     case 'codeBlock': {
       const text = (node.content || []).map(n => n.text || '').join('');
@@ -429,7 +465,17 @@ function serializeBlock(node, index, all, styles) {
     case 'wechatImage': {
       const src = node.attrs?.src || '';
       const caption = (node.attrs?.caption || '').replace(/[\]\n]/g, ' ');
-      return `![${caption}](<${src}>)`;
+      return wrapAlign(`![${caption}](<${src}>)`, align);
+    }
+    case 'wechatImageRow': {
+      const images = node.content || [];
+      if (images.length === 1) return serializeBlock(images[0]);
+      const lines = images.map(image => {
+        const md = serializeBlock({ ...image, attrs: { ...image.attrs, textAlign: null } });
+        const captionAlign = image.attrs?.textAlign;
+        return captionAlign ? `${md} <!-- align:${captionAlign} -->` : md;
+      });
+      return `:::image-row\n${lines.join('\n')}\n:::`;
     }
     case 'wechatComponent':
       return (node.attrs?.raw || '').trim();

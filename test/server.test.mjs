@@ -16,7 +16,7 @@ test('local editor serves the GUI and enforces session and current revision on w
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   t.after(async()=>{await new Promise(r=>server.close(r));await rm(root,{recursive:true,force:true});});
   const base='http://127.0.0.1:'+server.address().port;
-  for(const url of ['/','/editor.css','/editor.js','/doc-view.js','/doc-model.js','/effects.mjs','/lib/effects.mjs','/template-photo.svg','/ai-guide']) assert.equal((await fetch(base+url)).status,200);
+  for(const url of ['/','/editor.css','/editor.js','/doc-view.js','/doc-model.js','/effects.mjs','/lib/effects.mjs','/article-templates.mjs','/template-photo.svg','/ai-guide']) assert.equal((await fetch(base+url)).status,200);
   const guide = await fetch(base+'/ai-guide?view=reader&appearance=dark');
   assert.match(guide.headers.get('content-type'), /text\/html/);
   assert.match(await guide.text(), /data-appearance="dark".*href="\/guide.css"/s);
@@ -30,6 +30,10 @@ test('local editor serves the GUI and enforces session and current revision on w
   assert.equal((await request('/api/articles','POST',{title:'缺少校验'},{'x-csrf-token':''})).status,403);
   const r=await request('/api/articles','POST',{title:'临时文稿',markdown:'正文有 **强调**。'});
   assert.equal(r.status,201);const doc=await r.json();
+  const [summary]=await (await request('/api/articles?view=summary')).json();
+  assert.deepEqual(Object.keys(summary).sort(),['id','revision','title','updatedAt']);
+  assert.equal(summary.revision,doc.revision);
+  assert.ok(Date.parse(summary.updatedAt)>0);
   const item='/api/articles/'+encodeURIComponent(doc.id);
   assert.equal((await (await request(item)).json()).title,doc.title);
   assert.match((await (await request(item+'/preview')).json()).html,/强调/);

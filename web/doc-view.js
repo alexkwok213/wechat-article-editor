@@ -201,13 +201,17 @@ window.createDocumentWriter = function ({ root, source, onChange, onCommand, onI
         if (!block.fields.length) block.fields.push(field);
         bindText(row,block,field,true);
       } else {
-        row.querySelectorAll('img').forEach((img,i) => {
+        row.querySelectorAll('img, svg[style*="background-image"]').forEach((img,i) => {
+          if (img.localName === 'svg') {
+            img.style.backgroundImage = paths[i] ? `url(${JSON.stringify(paths[i])})` : 'none';
+            return;
+          }
           img.removeAttribute('width'); img.removeAttribute('height');
-          img.style.width = block.name === 'gallery' ? '100%' : 'auto';
+          if (img.style.width === '1px') img.style.removeProperty('width');
           if (paths[i]) img.src = paths[i]; else img.removeAttribute('src');
         });
         let targets = [row];
-        if (block.name === 'gallery' || block.type === 'image') {
+        if (block.fields[0]?.type === 'image') {
           const figures = block.type === 'image' ? [row] : [...row.querySelectorAll('figure')];
           targets = figures.map((figure,i) => {
             const caption = figure.querySelector('figcaption') || figure.appendChild(node('figcaption'));
@@ -216,6 +220,9 @@ window.createDocumentWriter = function ({ root, source, onChange, onCommand, onI
             return field;
           });
         } else if (block.name === 'compare') targets = row.querySelectorAll('section > p:last-child');
+        else if (block.name === 'fold') targets = row.querySelectorAll(':scope > p');
+        else if (block.name === 'percentbars') targets = [...row.children].flatMap(cell =>
+          [cell.querySelector('strong'), cell.querySelector('p')]);
         else if (block.name === 'timeline') targets = row.querySelectorAll('li > strong,li > p');
         else if (block.name === 'steps') targets = [...row.querySelectorAll('li')].map(li => {
           const text = node('span'); while (li.children[0].nextSibling) text.append(li.children[0].nextSibling);

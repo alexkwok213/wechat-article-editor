@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import {execFile} from 'node:child_process';
+import {execFile, spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createInterface} from 'node:readline';
 import {mkdtemp, rm} from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -11,27 +13,53 @@ import sharp from 'sharp';
 import {createRuntime} from '../lib/runtime.mjs';
 import {createServer} from '../server.mjs';
 
-async function editorProbe(t, document, scenario, photo = false) {
+async function editorProbe(t, document, scenario, photo = false, embedded = false) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'wechat-input-'));
   t.after(() => rm(root, {recursive:true, force:true}));
   const runtime = createRuntime({root, env:{}, configFile:path.join(root, 'no-account')});
   const doc = await runtime.studio.save(document);
-  if (photo) {
-    const data = await sharp({create:{width:2, height:2, channels:3, background:'blue'}}).png().toBuffer();
-    await runtime.studio.addAsset(doc.id, '取景.png', data);
+  const photos = Array.isArray(photo) ? photo : photo ? [['取景.png','blue']] : [];
+  for (const [name, color, width = 2, height = 2] of photos) {
+    const data = await sharp({create:{width, height, channels:3, background:color}}).png().toBuffer();
+    await runtime.studio.addAsset(doc.id, name, data);
   }
-  const {outputFiles} = await build({entryPoints:['web/src/writer.js'], bundle:true, format:'iife', write:false});
-  const [serveEditor] = createServer(runtime).listeners('request');
-  const server = http.createServer((req, res) => {
-    if (req.url !== '/dist/writer.js') return serveEditor(req, res);
-    res.setHeader('Content-Type', 'text/javascript');
-    res.end(outputFiles[0].contents);
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-
-  const task = promisify(execFile)('swift', ['test/fixtures/WebKitProbe.swift', 'http://127.0.0.1:' + server.address().port], {timeout:45000});
-  task.child.stdin.end(scenario);
+  let origin, desktopCookie;
+  const packagedResources = embedded && process.env.WX_PACKAGED_RESOURCES;
+  if (packagedResources) {
+    const service = spawn(path.join(packagedResources, 'runtime/bin/node'),
+      [path.join(packagedResources, 'editor/desktop/service.mjs')],
+      {env:{...process.env,WECHAT_EDITOR_ROOT:root},stdio:['pipe','pipe','inherit']});
+    const exited = once(service, 'exit');
+    t.after(async () => { service.stdin.end(); await exited; });
+    const output = createInterface({input:service.stdout});
+    const [line] = await once(output, 'line', {signal:AbortSignal.timeout(15000)});
+    output.close();
+    const {port, token} = JSON.parse(line);
+    assert.ok(port && token, 'App 包内服务必须成功启动');
+    origin = 'http://127.0.0.1:' + port;
+    desktopCookie = token;
+  } else {
+    const {outputFiles} = await build({entryPoints:['web/src/writer.js'], bundle:true, format:'iife', write:false});
+    const [serveEditor] = createServer(runtime).listeners('request');
+    const server = http.createServer((req, res) => {
+      if (req.url !== '/dist/writer.js') return serveEditor(req, res);
+      res.setHeader('Content-Type', 'text/javascript');
+      res.end(outputFiles[0].contents);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    origin = 'http://127.0.0.1:' + server.address().port;
+  }
+  const env = {...process.env,WX_PACKAGED_COOKIE:desktopCookie || ''};
+  const task = promisify(execFile)('swift', ['test/fixtures/WebKitProbe.swift',
+    origin + (embedded ? '/canvas.html' : ''), ...(embedded ? ['--run-hidden-layout'] : [])], {timeout:45000,env});
+  task.child.stdin.end(embedded ? `
+    while (!window.wxNativeCanvas) await new Promise(r => setTimeout(r, 20));
+    const session = await (await fetch('/api/session')).json();
+    const articlePath = '/api/articles/' + encodeURIComponent(${JSON.stringify(doc.id)});
+    window.wxNativeCanvas.loadDocument(${JSON.stringify({articleId:doc.id, markdown:document.markdown, assets:photos.map(([name]) => name)})});
+    ${scenario}
+  ` : scenario);
   const {stdout} = await task;
   assert.deepEqual(JSON.parse(stdout.trim()), []);
 }
@@ -272,4 +300,723 @@ test('pasting rich text keeps supported paragraph alignment, numbering and chara
     for (const part of [':::align center','[size=20]', '[color=#336699]', '[bg=#ffcc00]', '**批注**', '7. 第七项']) if (!md.includes(part)) failures.push(part);
     return JSON.stringify(failures);
   `);
+});
+
+
+test('embedded canvas restores block movement menus, gap insertion and image-adjacent blank lines', {skip:process.platform !== 'darwin'}, async t => {
+  await editorProbe(t, {title:'段落控制', markdown:'第一段\n\n第二段\n\n![图片](取景.png)\n\n最后一段'}, `
+    const $ = s => document.querySelector(s);
+    const failures = [];
+    const check = (ok, label) => { if (!ok) failures.push(label); };
+    const frame = () => new Promise(r => setTimeout(r, 60));
+    const paragraphs = () => [...$('.ProseMirror').children].filter(el => el.tagName === 'P');
+    const select = async el => {
+      $('.ProseMirror').focus();
+      getSelection().setBaseAndExtent(el.firstChild, 0, el.firstChild, 0);
+      document.dispatchEvent(new Event('selectionchange'));
+      await new Promise(r => setTimeout(r, 30));
+      await frame();
+    };
+    await frame();
+    const first = paragraphs()[0];
+    const fr = first.getBoundingClientRect();
+    first.dispatchEvent(new PointerEvent('pointermove', {bubbles:true,pointerType:'mouse',clientX:fr.left+5,clientY:fr.top+5}));
+    await frame();
+    await select(paragraphs()[1]);
+    check(Math.abs($('#doc-gutter').getBoundingClientRect().top - paragraphs()[1].getBoundingClientRect().top) < 35, 'gutter stayed on previously hovered block');
+    $('#doc-drag').click();
+    const up = [...$('#doc-menu').querySelectorAll('button')].find(el => el.textContent.includes('上移'));
+    check(up && !$('#doc-menu').hidden, 'clicking the drag handle did not open movement menu');
+    if (up) {
+      up.click(); await frame();
+      check(paragraphs()[0].textContent === '第二段', 'move menu acted on wrong paragraph');
+      $('#doc-drag').click();
+      [...$('#doc-menu').querySelectorAll('button')].find(el => el.textContent.includes('下移'))?.click();
+      await frame();
+      check(paragraphs()[0].textContent === '第一段' && paragraphs()[1].textContent === '第二段', 'down action did not follow the moved paragraph');
+      window.wxNativeCanvas.undo(); await frame();
+      window.wxNativeCanvas.loadDocument({markdown:'第一段\\n\\n第二段\\n\\n![图片](取景.png)\\n\\n最后一段', assets:['取景.png']});
+      await frame();
+    }
+    // Select the image through its own rendered DOM, then add a blank block below it.
+    const image = $('.wx-image-node');
+    const ir = image.getBoundingClientRect();
+    image.dispatchEvent(new PointerEvent('pointermove', {bubbles:true,pointerType:'mouse',clientX:ir.left+5,clientY:ir.top+5}));
+    await frame();
+    $('#doc-plus').click();
+    [...$('#doc-menu').querySelectorAll('button')].find(el => el.textContent.includes('下方空行'))?.click();
+    await frame();
+    check(image.nextElementSibling?.tagName === 'P' && image.nextElementSibling.textContent === '', 'blank line was not inserted immediately after image');
+    check(paragraphs().at(-1).textContent === '最后一段', 'inserting below image split or changed following paragraph');
+    window.wxNativeCanvas.undo(); await frame();
+    const a = paragraphs()[0], b = paragraphs()[1];
+    const ar = a.getBoundingClientRect(), br = b.getBoundingClientRect();
+    a.dispatchEvent(new PointerEvent('pointermove', {bubbles:true,pointerType:'mouse',clientX:ar.left-20,clientY:(ar.bottom+br.top)/2}));
+    await frame();
+    const gap = $('[aria-label="两段之间插入新行"]');
+    check(gap && !gap.hidden, 'no insert control between paragraphs');
+    if (gap && !gap.hidden) {
+      gap.click();
+      [...$('#doc-menu').querySelectorAll('button')].find(el => el.textContent === '插入空行')?.click();
+      await frame();
+      check(paragraphs()[1].textContent === '' && paragraphs()[2].textContent === '第二段', 'gap insertion changed or split adjacent paragraphs');
+      window.wxNativeCanvas.undo(); await frame();
+    }
+    await select(paragraphs()[0]);
+    const moving = paragraphs()[0].textContent;
+    const target = paragraphs()[1];
+    const rect = target.getBoundingClientRect();
+    const handle = $('#doc-drag');
+    const handleRect = handle.getBoundingClientRect();
+    const pointer = (type, at, buttons) => new PointerEvent(type, {bubbles:true,cancelable:true,pointerType:'mouse',pointerId:1,buttons,...at});
+    handle.dispatchEvent(pointer('pointerdown', {clientX:handleRect.left+5,clientY:handleRect.top+5}, 1));
+    const destination = {clientX:rect.left+8,clientY:rect.bottom-1};
+    target.dispatchEvent(pointer('pointermove', destination, 1));
+    target.dispatchEvent(pointer('pointerup', destination, 0));
+    await frame();
+    check(paragraphs()[1].textContent === moving, 'drag reorder no longer works');
+    window.wxNativeCanvas.undo(); await frame();
+    check(window.wxNativeCanvas.getMarkdown().includes('取景.png') && $('.wx-image-node'), 'image lost during block operations');
+    // Save through the packaged service and reopen the saved document.
+    const original = await fetch(articlePath).then(r => r.json());
+    const updatedMarkdown = window.wxNativeCanvas.getMarkdown() + '\\n\\n保存后重新打开';
+    const savedResponse = await fetch(articlePath, {method:'PUT',
+      headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf},
+      body:JSON.stringify({revision:original.revision,markdown:updatedMarkdown})});
+    check(savedResponse.ok, 'Mac 本机服务未保存正文');
+    const reopened = await fetch(articlePath).then(r => r.json());
+    check(reopened.markdown === updatedMarkdown && reopened.revision !== original.revision, '重新打开未加载已保存的修改');
+    window.wxNativeCanvas.loadDocument({articleId:original.id,markdown:reopened.markdown,assets:reopened.assets});
+    await frame();
+    check(paragraphs().at(-1).textContent === '保存后重新打开', '实际画布未显示重开的正文');
+
+    return JSON.stringify(failures);
+  `, true, true);
+});
+
+
+test('embedded canvas converts the empty row below an image and previews gutter dragging', {skip:process.platform !== 'darwin'}, async t => {
+  await editorProbe(t, {title:'图片后标题与拖动', markdown:'开头段落。\n\n:::align center\n![配图](<取景.png>)\n:::\n\n\u200b\n\n接下来的一段。\n\n文章结尾。'}, `
+    const canvas = document.querySelector('.ProseMirror');
+    const editor = canvas.editor;
+    const image = canvas.querySelector('.wx-image-node');
+    const rows = () => [...canvas.children];
+    const handle = document.querySelector('#doc-drag');
+    const gutter = document.querySelector('#doc-gutter');
+    const page = document.querySelector('#page-scroll');
+    const menu = document.querySelector('#doc-menu');
+    const line = document.querySelector('#doc-drop-line');
+    const failures = [];
+    const check = (ok, label) => { if (!ok) failures.push(label); };
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const point = (element) => {
+      const r = element.getBoundingClientRect();
+      return { clientX:r.left + r.width / 2, clientY:r.top + r.height / 2 };
+    };
+    const hover = async (target, at = point(target)) => {
+      target.dispatchEvent(new PointerEvent('pointermove', {bubbles:true,pointerType:'mouse',...at}));
+      await frame();
+    };
+    const pos = index => rows().slice(0,index).reduce((sum, _, i) => sum + editor.state.doc.child(i).nodeSize, 0);
+
+    canvas.focus();
+    editor.commands.setTextSelection(pos(2) + 1);
+    await hover(rows()[2]);
+    const plus = document.querySelector('#doc-plus');
+    const press = point(plus);
+    plus.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true,pointerType:'mouse',pointerId:1,buttons:1,...press}));
+    // Selection can change while the mouse is down. Release at the actual press coordinates.
+    editor.commands.setNodeSelection(pos(1));
+    await frame();
+    const releaseTarget = document.elementFromPoint(press.clientX, press.clientY);
+    check(releaseTarget === plus, '选区变化时加号必须留在原鼠标位置直到松手');
+    releaseTarget?.dispatchEvent(new PointerEvent('pointerup', {bubbles:true,pointerType:'mouse',pointerId:1,...press}));
+    if (releaseTarget === plus) plus.dispatchEvent(new MouseEvent('click', {bubbles:true,detail:1,...press}));
+    check(!menu.hidden, '第一次按下再松手应打开段落菜单');
+    menu.querySelector('[aria-label="三级标题"]')?.click();
+    await frame();
+    check(image.nextElementSibling?.tagName === 'H3', '图片后的空段落应转成三级标题');
+    check(editor.state.selection.empty && editor.state.selection.$from.parent.type.name === 'heading',
+      '转换后输入位置应留在标题内');
+    editor.commands.insertContent('新三级标题');
+    check(rows()[2]?.textContent === '新三级标题' && rows()[3]?.textContent === '接下来的一段。', '标题输入不改变图片和后续正文');
+
+    const nextRect = rows()[3].getBoundingClientRect();
+    const headingRect = rows()[2].getBoundingClientRect();
+    const gap = {clientX:nextRect.left - 20, clientY:(headingRect.bottom + nextRect.top) / 2};
+    await hover(page, gap);
+    const gapButton = document.querySelector('#doc-gap-insert');
+    check(gapButton.hidden === false && getComputedStyle(gutter).display === 'none', '出现两段间加号时，行内手柄不占用同一区域');
+    const gapPress = point(gapButton);
+    gapButton.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true,pointerType:'mouse',pointerId:1,buttons:1,...gapPress}));
+    editor.commands.setTextSelection(pos(0) + 1);
+    await frame();
+    const gapReleaseTarget = document.elementFromPoint(gapPress.clientX, gapPress.clientY);
+    check(gapReleaseTarget === gapButton, '选区变化时段间加号也应保留到松手');
+    gapReleaseTarget?.dispatchEvent(new PointerEvent('pointerup', {bubbles:true,pointerType:'mouse',pointerId:1,...gapPress}));
+    if (gapReleaseTarget === gapButton) gapButton.click();
+    check(!menu.hidden && menu.textContent.includes('在两段之间插入'), '段间加号首击应打开插入菜单');
+    if (!menu.hidden) gapButton.click();
+
+    const first = rows()[0];
+    await hover(first);
+    canvas.focus();
+    const last = rows().at(-1).getBoundingClientRect();
+    const dest = {clientX:nextRect.left - 15, clientY:last.bottom + 6};
+    const pointer = (type, at, buttons) => new PointerEvent(type, {bubbles:true,cancelable:true,pointerType:'mouse',pointerId:1,buttons,...at});
+    handle.dispatchEvent(pointer('pointerdown', point(handle), 1));
+    check(line.hidden, '只按住手柄时保留单击入口');
+    page.dispatchEvent(pointer('pointermove', dest, 1));
+    check(!line.hidden && line.getBoundingClientRect().height > 0, '从左边拖到末段下边距时，应显示新的落点线');
+    page.dispatchEvent(new MouseEvent('mouseup', {bubbles:true,cancelable:true,button:0,...dest}));
+    await frame();
+    check(rows().at(-1)?.textContent === '开头段落。' && rows()[0]?.matches('.wx-image-node'), '松手后整段应移到预览线处');
+    check(line.hidden, '结束后预览线隐藏');
+    return JSON.stringify(failures);
+  `, true, true);
+});
+
+test('embedded canvas selects and deletes text and images as one range', {skip:process.platform !== 'darwin'}, async t => {
+  await editorProbe(t, {title:'图文混合选择', markdown:'选中这一段。\n\n![第一张图注](<一.png>)\n\n![第二张图注](<二.png>)\n\n保留这段。'}, `
+    const canvas = document.querySelector('.ProseMirror');
+    const editor = canvas.editor;
+    const originals = editor.getJSON();
+    const failures = [];
+    const check = (ok, label) => { if (!ok) failures.push(label); };
+    const images = () => [...canvas.querySelectorAll('.wx-image-node')];
+    const selected = () => images().map(image => image.classList.contains('wx-image-range-selected'));
+    const rect = el => el.getBoundingClientRect();
+    const sendMouse = (target, type, x, y, buttons, extra) =>
+      target.dispatchEvent(new MouseEvent(type, {bubbles:true,cancelable:true,button:0,buttons,clientX:x,clientY:y,...extra}));
+    const sendKey = (target, key, extra) =>
+      target.dispatchEvent(new KeyboardEvent('keydown', {key,bubbles:true,cancelable:true,...extra}));
+    const text = canvas.firstElementChild;
+    const a = rect(text);
+    const photo = images()[0].querySelector('img');
+    const b = rect(photo);
+    const start = [a.left + 1, a.top + a.height / 2];
+    const end = [b.left + b.width / 2, b.top + b.height / 2];
+
+    canvas.focus();
+    sendMouse(text, 'mousedown', ...start, 1);
+    sendMouse(photo, 'mousemove', ...end, 1);
+    sendMouse(photo, 'mouseup', ...end, 0);
+    const firstPos = editor.state.doc.firstChild.nodeSize;
+    check(editor.state.selection.from === 1 && editor.state.selection.to === firstPos + 1,
+      '拖到第一张图片应精确选中文字与第一张图片');
+    check(JSON.stringify(selected()) === '[true,false]', '只高亮选区中的图片');
+    check(getComputedStyle(images()[0]).outlineStyle === 'solid', '混合选区给图片显示选中轮廓');
+    sendKey(canvas, 'Backspace');
+    const remaining = window.wxNativeCanvas.getMarkdown();
+    check(!remaining.includes('选中这一段') && !remaining.includes('第一张图注') &&
+      remaining.includes('第二张图注') && remaining.includes('保留这段'), '一次删除所选图文并保留相邻图片和段落');
+    window.wxNativeCanvas.undo();
+    check(JSON.stringify(editor.getJSON()) === JSON.stringify(originals), '一次撤销还原文字、图片与图注');
+    check(JSON.stringify(selected()) === '[true,false]', '撤销后恢复准确的图文选区');
+
+    const last = canvas.lastElementChild;
+    const lastRect = rect(last);
+    const secondPhoto = images()[1].querySelector('img');
+    const secondRect = rect(secondPhoto);
+    const lastPoint = [lastRect.left + 95, lastRect.top + lastRect.height / 2];
+    const secondPoint = [secondRect.left + secondRect.width / 2, secondRect.top + secondRect.height / 2];
+    sendMouse(last, 'mousedown', ...lastPoint, 1);
+    sendMouse(secondPhoto, 'mousemove', ...secondPoint, 1);
+    sendMouse(secondPhoto, 'mouseup', ...secondPoint, 0);
+    check(editor.state.selection.anchor > editor.state.selection.head &&
+      JSON.stringify(selected()) === '[false,true]', '从下往上拖选时只选中抵达的图片');
+
+    editor.commands.setTextSelection(1);
+    const restoredPhoto = images()[0].querySelector('img');
+    const restoredRect = rect(restoredPhoto);
+    const restoredPoint = [restoredRect.left + restoredRect.width / 2, restoredRect.top + restoredRect.height / 2];
+    sendMouse(restoredPhoto, 'mousedown', ...restoredPoint, 1, {shiftKey:true});
+    sendMouse(restoredPhoto, 'mouseup', ...restoredPoint, 0, {shiftKey:true});
+    check(editor.state.selection.from === 1 && JSON.stringify(selected()) === '[true,false]',
+      'Shift 单击图片从正文光标扩展选区');
+
+    const caption = images()[0].querySelector('input');
+    caption.focus();
+    caption.select();
+    const beforeCaptionKey = editor.getJSON();
+    sendKey(caption, 'a', {metaKey:true});
+    sendKey(caption, 'Backspace');
+    check(JSON.stringify(editor.getJSON()) === JSON.stringify(beforeCaptionKey), '在图注输入框使用选择和删除不会删正文');
+
+    canvas.focus();
+    sendKey(canvas, 'a', {metaKey:true});
+    check(editor.state.selection.from === 0 && editor.state.selection.to === editor.state.doc.content.size,
+      '正文全选范围覆盖图片');
+    check(JSON.stringify(selected()) === '[true,true]', '全选高亮所有图片');
+    sendKey(canvas, 'Delete');
+    check(!images().length && !canvas.textContent.trim(), '全选后一次删除清空图文');
+    window.wxNativeCanvas.undo();
+    check(JSON.stringify(editor.getJSON()) === JSON.stringify(originals), '撤销全删还原正文及图片');
+    return JSON.stringify(failures);
+  `, [['一.png','blue'], ['二.png','red']], true);
+});
+
+test('embedded canvas places dropped pictures beside an image and keeps the row on reopen', {skip:process.platform !== 'darwin'}, async t => {
+  await editorProbe(t, {title:'并排图片', markdown:':::align right\n![原图图注](<原图.png>)\n:::\n\n保留正文。'}, `
+    const api = window.wxNativeCanvas;
+    const canvas = document.querySelector('.ProseMirror');
+    const failures = [];
+    const check = (ok, label) => { if (!ok) failures.push(label); };
+    const asset = await fetch(articlePath + '/assets/' + encodeURIComponent('新图.png'));
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([await asset.blob()], '新图.png', {type:'image/png'}));
+    let message;
+    Object.defineProperty(window, 'webkit', {configurable:true, value:{messageHandlers:{wxCanvas:{postMessage(body) {
+      if (body.type === 'uploadImages') message = body;
+    }}}}});
+    const figure = canvas.querySelector('.wx-image-node');
+    const rect = figure.getBoundingClientRect();
+    const event = (type, x) => new DragEvent(type, {
+      bubbles:true,cancelable:true,dataTransfer:transfer,clientX:x,clientY:(rect.top + rect.bottom) / 2
+    });
+    figure.dispatchEvent(event('dragenter', rect.right - 4));
+    figure.dispatchEvent(event('dragover', rect.right - 4));
+    check(document.querySelector('#doc-image-drop-line')?.hidden === false, '右侧显示并排落点线');
+    figure.dispatchEvent(event('drop', rect.right - 4));
+    for (let i = 0; i < 50 && !message; i++) await new Promise(r => setTimeout(r, 20));
+    check(Boolean(message?.dropId) && message?.articleId, '上传请求绑定落点和文章');
+    if (!message?.dropId) return JSON.stringify(failures);
+    canvas.editor.commands.insertContentAt(0, {type:'paragraph',content:[{type:'text',text:'上传期间新增的文字。'}]});
+    check(api.completeImageDrop(message.dropId, ['新图.png']), '上传期间正文移动后仍在原图旁落位');
+    const row = () => canvas.querySelector('.wx-image-row');
+    const names = () => [...(row()?.children || [])].map(el => el.dataset.wxImage).join(',');
+    check(names() === '原图.png,新图.png' && getComputedStyle(row()).display === 'flex' &&
+      row().children[1].getBoundingClientRect().left > row().children[0].getBoundingClientRect().left, '两张图按左右顺序同排');
+    check(row()?.querySelector('input')?.value === '原图图注' && row()?.querySelector('input')?.style.textAlign === 'right',
+      '保留原图图注和对齐');
+    if (row()) {
+      const pictures = [...row().querySelectorAll('img')];
+      await Promise.all(pictures.map(img => img.decode()));
+      check(Math.abs(pictures[0].getBoundingClientRect().height - pictures[1].getBoundingClientRect().height) < 1,
+        '纵横比不同的图片按原比例等高');
+    }
+    const markdown = api.getMarkdown();
+    check(markdown.includes(':::image-row') && markdown.includes('保留正文。'), '保存并排布局及周边正文');
+    api.undo();
+    check(!row() && canvas.querySelector('.wx-image-node')?.dataset.wxImage === '原图.png', '一次撤销还原原图');
+    api.loadDocument({articleId:message.articleId,markdown,assets:['原图.png','新图.png']});
+    check(names() === '原图.png,新图.png', '重新载入 Markdown 恢复并排');
+    row()?.querySelector('.wx-image-node:last-child .danger')?.click();
+    check(!row() && canvas.querySelector('.wx-image-caption')?.value === '原图图注', '删掉其中一张后恢复单图');
+    const leftFigure = canvas.querySelector('.wx-image-node');
+    const leftRect = leftFigure.getBoundingClientRect();
+    message = null;
+    leftFigure.dispatchEvent(new DragEvent('drop', {bubbles:true,cancelable:true,dataTransfer:transfer,
+      clientX:leftRect.left + 4,clientY:(leftRect.top + leftRect.bottom) / 2}));
+    for (let i = 0; i < 50 && !message; i++) await new Promise(r => setTimeout(r, 20));
+    check(api.completeImageDrop(message?.dropId, ['新图.png']) && names() === '新图.png,原图.png', '拖到左侧按左侧顺序插入');
+    api.loadDocument({articleId:message?.articleId,markdown:${JSON.stringify('![先插入](<原图.png>)\n\n![后插入](<新图.png>)')},assets:['原图.png','新图.png']});
+    const [first, second] = canvas.querySelectorAll('.wx-image-node');
+    const firstRect = first.getBoundingClientRect();
+    const secondRect = second.getBoundingClientRect();
+    const page = document.querySelector('#page-scroll');
+    first.dispatchEvent(new PointerEvent('pointermove', {bubbles:true,pointerType:'mouse',
+      clientX:firstRect.left + 20,clientY:firstRect.top + 15}));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const handle = document.querySelector('#doc-drag');
+    const handleRect = handle.getBoundingClientRect();
+    const dest = { clientX:secondRect.right - 4, clientY:secondRect.top + 16 };
+    handle.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true,pointerType:'mouse',pointerId:1,buttons:1,
+      clientX:handleRect.left + 5,clientY:handleRect.top + 5}));
+    page.dispatchEvent(new PointerEvent('pointermove', {bubbles:true,cancelable:true,pointerType:'mouse',pointerId:1,buttons:1,...dest}));
+    check(document.querySelector('#doc-image-drop-line')?.hidden === false, '正文里的图片拖到另一张图片旁也显示落点线');
+    page.dispatchEvent(new PointerEvent('pointerup', {bubbles:true,pointerType:'mouse',pointerId:1,...dest}));
+    check(names() === '新图.png,原图.png' && canvas.querySelectorAll('.wx-image-node').length === 2, '正文图片移动到同行且不重复');
+    return JSON.stringify(failures);
+  `, [['原图.png','blue', 240, 120], ['新图.png','red', 180, 180]], true);
+});
+
+test('embedded canvas preserves the loaded Markdown until the user edits it', {skip:process.platform !== 'darwin'}, async t => {
+  const markdown = '保留源文件换行。\n';
+  await editorProbe(t, {title:'原 Markdown 同步', markdown}, `
+    const api = window.wxNativeCanvas;
+    const failures = [];
+    if (api.getMarkdown() !== ${JSON.stringify(markdown)}) failures.push('读取空闲画布时原稿不应产生本地修改');
+    const canvas = document.querySelector('.ProseMirror');
+    canvas.editor.commands.insertContent('编辑');
+    if (!api.getMarkdown().includes('编辑')) failures.push('读取时应立即取得尚在防抖的画布修改');
+    return JSON.stringify(failures);
+  `, false, true);
+});
+
+test('embedded canvas keeps the insertion caret the same height across wrapped text', {skip:process.platform !== 'darwin'}, async t => {
+  const markdown = '这是一段要自动换行的正文。'.repeat(4) +
+    '[color=#ff2600]**加粗提醒**[/color][color=#293d37]' + '后面的正文保持相同字号。'.repeat(5) + '[/color]';
+  await editorProbe(t, {title:'换行光标', markdown}, `
+    const canvas = document.querySelector('.ProseMirror');
+    const paragraph = canvas.querySelector('p');
+    paragraph.style.width = '520px';
+    window.wxNativeCanvas.restyle({lineHeight:'2.5'});
+    // The probe uses a hidden window, where WKWebView does not report document focus.
+    document.hasFocus = () => true;
+    canvas.focus();
+    const selection = window.getSelection();
+    const firstText = paragraph.firstChild;
+    const secondText = paragraph.querySelector('[data-wx-color="#293d37"]').firstChild;
+    const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const caret = () => document.querySelector('#doc-insertion-caret');
+    const failures = [];
+    const check = (ok, label) => { if (!ok) failures.push(label); };
+    async function measure(text, offset) {
+      selection.collapse(text, offset);
+      document.dispatchEvent(new Event('selectionchange'));
+      await frame();
+      return {range:selection.getRangeAt(0).getBoundingClientRect(), drawn:caret()?.getBoundingClientRect()};
+    }
+    const first = await measure(firstText, 8);
+    const second = await measure(secondText, 16);
+    check(second.range.top > first.range.bottom, '测试文字确实分布在两行');
+    check(Math.abs(first.range.height - second.range.height) < 1, '两行的字形高度一致');
+    check(first.drawn?.height > 0 && second.drawn?.height > 0, '换行前后均显示插入光标');
+    check(Math.abs(first.drawn?.height - second.drawn?.height) < 1, '同字号两行的光标高度一致');
+    check(Math.abs(second.drawn?.left - second.range.left) < 1 && Math.abs(second.drawn?.top - second.range.top) < 1,
+      '光标对准当前换行上的插入位置');
+    check(getComputedStyle(canvas).caretColor === 'rgba(0, 0, 0, 0)', '同一位置只显示一根光标');
+    window.wxNativeCanvas.setZoom(1.25);
+    const zoomed = await measure(secondText, 16);
+    check(Math.abs(zoomed.drawn?.height - zoomed.range.height) < 1 && Math.abs(zoomed.drawn?.left - zoomed.range.left) < 1,
+      '缩放后光标仍匹配字形与位置');
+    canvas.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
+    await frame();
+    check(caret()?.hidden && getComputedStyle(canvas).caretColor !== 'rgba(0, 0, 0, 0)', '输入法组合期间使用系统光标');
+    canvas.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true}));
+    selection.setBaseAndExtent(firstText, 1, firstText, 4);
+    document.dispatchEvent(new Event('selectionchange'));
+    await frame();
+    check(caret()?.hidden, '选中文字时隐藏插入光标');
+    check(window.wxNativeCanvas.getMarkdown() === ${JSON.stringify(markdown)}, '移动光标不改写正文和行内格式');
+    return JSON.stringify(failures);
+  `, false, true);
+});
+
+test('embedded canvas formats the selected text on the first inspector action without taking picker focus', {skip:process.platform !== 'darwin'}, async t => {
+  await editorProbe(t, {title:'首次格式与选色', markdown:'染色文字，其他文字。\n\n下一段。'}, `
+    const api = window.wxNativeCanvas;
+    const canvas = document.querySelector('.ProseMirror');
+    const editor = canvas.editor;
+    const inspector = document.createElement('input');
+    document.body.append(inspector);
+    const failures = [];
+    const check = (ok, label) => { if (!ok) failures.push(label); };
+    const wait = () => new Promise(r => setTimeout(r, 45));
+    const range = {from:1, to:5};
+    const selectedSpan = () => canvas.querySelector('[data-wx-color]');
+
+    editor.commands.setTextSelection(range);
+    api.beginColorPicking?.();
+    // A floating inspector can leave the editor's DOM as activeElement while WebKit collapses its selection.
+    canvas.focus();
+    editor.commands.setTextSelection(range.to);
+    inspector.focus();
+    api.exec('color:#d12538');
+    await wait();
+    check(selectedSpan()?.textContent === '染色文字' && selectedSpan().style.color === 'rgb(209, 37, 56)', '第一次调色应着色到打开调色板前的选区');
+    check(document.activeElement === inspector, '选色后调色板仍可继续操作');
+
+    api.exec('color:#193d9c');
+    api.exec('bg:#f2d980');
+    await wait();
+    check(canvas.querySelector('[data-wx-color="#193d9c"]')?.textContent === '染色文字', '再次选色更新原选区');
+    check(canvas.querySelector('[data-wx-bg="#f2d980"]')?.textContent === '染色文字', '第一次文字底色操作作用于原选区');
+    check(document.activeElement === inspector, '连续选择文字色和底色不抢焦点');
+    canvas.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
+
+    editor.commands.setTextSelection(range);
+    inspector.focus();
+    api.exec('bold');
+    api.exec('size:20');
+    api.exec('font:kai');
+    api.exec('underline');
+    await wait();
+    check(canvas.querySelector('strong')?.textContent === '染色文字', '首次加粗生效');
+    check(canvas.querySelector('[data-wx-size="20"]')?.textContent === '染色文字', '首次调整字号生效');
+    check(canvas.querySelector('[data-wx-font="kai"]')?.textContent === '染色文字', '首次更换字体生效');
+    check(canvas.querySelector('u')?.textContent === '染色文字', '首次下划线生效');
+    check(document.activeElement === inspector, '排版命令不夺走检查器焦点');
+    check(canvas.querySelector('p:last-child')?.textContent === '下一段。', '后续段落内容保持正确');
+
+    canvas.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    const boldControl = document.querySelector('#quick-selection-bar button[title^="加粗"]');
+    api.exec('bold');
+    check(boldControl.classList.contains('is-active'), '仅有光标时首次加粗也应立即显示已启用');
+    api.exec('bold');
+    check(!boldControl.classList.contains('is-active'), '下一次加粗点击立即取消启用');
+    return JSON.stringify(failures);
+  `, false, true);
+});
+
+test('embedded canvas aligns an image caption without changing adjacent paragraphs', {skip:process.platform !== 'darwin'}, async t => {
+  await editorProbe(t, {title:'图注对齐', markdown:'上一段\n\n![](<取景.png>)\n\n下一段'}, `
+    const api = window.wxNativeCanvas;
+    const canvas = document.querySelector('.ProseMirror');
+    const editor = canvas.editor;
+    const caption = () => canvas.querySelector('.wx-image-caption');
+    const following = () => canvas.querySelector('p:last-child');
+    const focusCaption = () => {
+      const field = caption();
+      field.focus();
+      // A hidden WKWebView sets activeElement without firing focus events.
+      field.dispatchEvent(new FocusEvent('focus'));
+      field.setSelectionRange(field.value.length, field.value.length);
+    };
+    const failures = [];
+    const check = (ok, label) => { if (!ok) failures.push(label); };
+    const followingAlignment = getComputedStyle(following()).textAlign;
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    focusCaption();
+    document.execCommand('insertText', false, '测试图注');
+    caption().dispatchEvent(new Event('change', {bubbles:true}));
+    caption().blur();
+    api.exec('align:center');
+    check(getComputedStyle(caption()).textAlign === 'center', '点右栏居中应该对齐刚编辑的图注');
+    check(getComputedStyle(following()).textAlign === followingAlignment, '点右栏居中不应改动下一段');
+
+    focusCaption();
+    document.execCommand('insertText', false, '补充说明');
+    api.exec('align:right');
+    check(document.activeElement === caption(), '右栏对齐后仍可以继续编辑图注');
+    check(getComputedStyle(caption()).textAlign === 'right', '未失焦的图注也可以对齐');
+    api.exec('align:center');
+
+    const original = await fetch(articlePath).then(r => r.json());
+    const markdown = api.getMarkdown();
+    const expected = '上一段\\n\\n:::align center\\n![测试图注补充说明](<取景.png>)\\n:::\\n\\n下一段';
+    check(markdown === expected, '源码应只记录图注的居中，且含未失焦时输入的内容');
+    const response = await fetch(articlePath, {method:'PUT', headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf},
+      body:JSON.stringify({revision:original.revision, markdown})});
+    check(response.ok, '图注对齐可保存');
+    const reopened = await fetch(articlePath).then(r => r.json());
+    api.loadDocument({articleId:reopened.id, markdown:reopened.markdown});
+    check(getComputedStyle(caption()).textAlign === 'center', '保存重开后图注仍居中');
+    const preview = await fetch(articlePath + '/preview').then(r => r.json());
+    const html = new DOMParser().parseFromString(preview.html, 'text/html');
+    check(html.querySelector('figcaption')?.style.textAlign === 'center', '手机预览图注也居中');
+    check([...html.querySelectorAll('p')].find(p => p.textContent === '下一段')?.style.textAlign === 'left', '预览的下一段保持左对齐');
+    focusCaption();
+    following().dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+    api.exec('align:right');
+    check(getComputedStyle(following()).textAlign === 'right', '回到正文后仍可单独对齐正文');
+    check(getComputedStyle(caption()).textAlign === 'center', '正文对齐不改动图注');
+    return JSON.stringify(failures);
+  `, true, true);
+});
+
+test('embedded canvas deletes only the chosen divider and saves the change', {skip:process.platform !== 'darwin'}, async t => {
+  await editorProbe(t, {title:'分隔线测试', markdown:'> 导语\n\n---\n\n第一段\n\n---\n\n第二段'}, `
+    const api = window.wxNativeCanvas;
+    const canvas = document.querySelector('.ProseMirror');
+    const failures = [];
+    const check = (ok, label) => { if (!ok) failures.push(label); };
+    const buttons = canvas.querySelectorAll('button[aria-label="删除分隔线"]');
+    if (buttons.length !== 2) return JSON.stringify(['两条分隔线均应可独立删除']);
+    const desired = '> 导语\\n\\n第一段\\n\\n---\\n\\n第二段';
+    buttons[0].focus();
+    check(document.activeElement === buttons[0], '删除按钮可通过键盘聚焦');
+    const editor = canvas.editor;
+    editor.commands.setNodeSelection(editor.state.doc.firstChild.nodeSize);
+    check(getComputedStyle(buttons[0]).opacity === '1', '选中分隔线时显示删除按钮');
+    buttons[0].click();
+    check(canvas.querySelectorAll('hr').length === 1 && api.getMarkdown() === desired, '删除首条分隔线时保留后面的线和两侧正文');
+    api.undo();
+    check(canvas.querySelectorAll('hr').length === 2, '撤销恢复分隔线');
+    api.redo();
+    const original = await fetch(articlePath).then(r => r.json());
+    const response = await fetch(articlePath, {method:'PUT', headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf},
+      body:JSON.stringify({revision:original.revision,markdown:api.getMarkdown()})});
+    check(response.ok, '保存删除结果');
+    const reopened = await fetch(articlePath).then(r => r.json());
+    api.loadDocument({articleId:reopened.id,markdown:reopened.markdown});
+    check(canvas.querySelectorAll('hr').length === 1 && reopened.markdown === desired, '重开后只保留第二条分隔线');
+    return JSON.stringify(failures);
+  `, false, true);
+});
+
+test('Mac canvas applies document styles across paragraphs and consumes component slash commands', {skip:process.platform !== 'darwin'}, async t => {
+  await editorProbe(t, {title:'样式与组件', markdown:'第一段\n\n第二段'}, `
+    const api = window.wxNativeCanvas;
+    const pm = document.querySelector('.ProseMirror');
+    const wait = () => new Promise(r => setTimeout(r, 45));
+    const failures = [];
+    const select = async el => {
+      pm.focus();
+      getSelection().collapse(el.firstChild || el, 0);
+      document.dispatchEvent(new Event('selectionchange'));
+      await wait();
+    };
+    await select(pm.firstElementChild);
+    const rule = {id:'s-editor-note', name:'编者按', size:19, after:12, color:'#764134'};
+    api.updateDocumentStyle({...rule, create:true});
+    await select(pm.lastElementChild);
+    api.applyParagraphStyle(rule.id);
+    api.updateDocumentStyle({...rule, size:21, create:false});
+    const md = api.getMarkdown();
+    api.loadDocument({markdown:md});
+    await wait();
+    const styled = [...pm.querySelectorAll('p[data-paragraph-style="s-editor-note"]')];
+    if (styled.length !== 2 || styled.some(p => getComputedStyle(p).fontSize !== '21px')) failures.push('批量更新或重开后样式失效');
+    api.loadDocument({markdown:'待替换'});
+    await wait();
+    const line = pm.firstElementChild.firstChild;
+    pm.focus();
+    getSelection().setBaseAndExtent(line, 0, line, line.length);
+    document.dispatchEvent(new Event('selectionchange'));
+    await wait();
+    document.execCommand('insertText', false, '／时间线');
+    await wait();
+    const cmd = document.querySelector('#doc-menu [aria-label="时间线"]');
+    if (!cmd || cmd.closest('#doc-menu').hidden) failures.push('全角斜杠未找到时间线');
+    else {
+      cmd.click();
+      api.insertMarkdown(':::timeline\\n周一｜启动\\n:::');
+      if (/／时间线/.test(api.getMarkdown()) || !api.getMarkdown().includes('周一')) failures.push('原生命令留下触发词');
+    }
+    return JSON.stringify(failures);
+  `, false, true);
+});
+
+test('editing percent bars on the embedded canvas updates the bar and saves the exact value', { skip:process.platform !== 'darwin' }, async t => {
+  await editorProbe(t, {title:'演示数据', markdown:':::percentbars\n12.5%｜甲项\n100%｜乙项\n:::'}, `
+    const $ = selector => document.querySelector(selector);
+    const errors = [];
+    const check = (ok, what) => { if (!ok) errors.push(what); };
+    const frame = () => new Promise(resolve => setTimeout(resolve, 60));
+    await frame();
+    const preview = '.wx-component-preview [data-component="percentbars"]';
+    const row = () => $(preview).firstElementChild;
+    const fill = () => row().querySelector('[aria-hidden] > section');
+    check(fill().style.width === '12.5%', 'initial width');
+    const value = row().querySelector('strong');
+    value.focus();
+    value.textContent = '0%';
+    value.dispatchEvent(new Event('input', {bubbles:true}));
+    value.blur();
+    await frame();
+    check(fill().style.width === '0%', 'zero after inline edit');
+    $('.wx-component-node .wx-node-btn').click();
+    const inputs = document.querySelectorAll('.wx-component-form input');
+    inputs[0].value = '-9%';
+    inputs[0].dispatchEvent(new Event('input', {bubbles:true}));
+    await frame();
+    check(!fill() && row().textContent.includes('-9%'), 'invalid percent is text only');
+    const md = window.wxNativeCanvas.getMarkdown();
+    check(md.includes('-9%｜甲项') && md.includes('100%｜乙项'), 'round-trip values');
+    const original = await fetch(articlePath).then(r => r.json());
+    const response = await fetch(articlePath,{method:'PUT',headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf},body:JSON.stringify({revision:original.revision,markdown:md})});
+    check(response.ok, 'save');
+    const published = await fetch(articlePath+'/preview').then(r => r.json());
+    check(published.html.includes('-9%') && published.html.includes('width:100%;height:6px'), 'publication preview');
+    return JSON.stringify(errors);
+  `, false, true);
+});
+
+test('Mac canvas replaces open detail forms and original photo URLs when switching manuscripts', {skip:process.platform !== 'darwin'}, async t => {
+  const markdown = ':::fold\n第一篇标题\n---\n补充资料\n:::\n\n:::phototap\n![之前](取景.png)\n![之后](取景.png)\n:::';
+  await editorProbe(t, {title:'详情卡原稿', markdown}, `
+    const api = window.wxNativeCanvas;
+    const $ = s => document.querySelector(s);
+    const errors = [];
+    const check = (ok, label) => { if (!ok) errors.push(label); };
+    const form = () => $('.wx-component-form');
+    $('.wx-component-node .wx-node-btn').click();
+    check(!form().hidden && form().querySelector('textarea').value === '第一篇标题', 'source form is open');
+
+    const response = await fetch(articlePath + '/duplicate', {method:'POST',
+      headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf},
+      body:JSON.stringify({title:'详情卡副本',markdown:api.getMarkdown().replace('第一篇标题','第二篇标题')})});
+    if (!response.ok) throw Error('Fixture duplication failed: ' + response.status);
+    const copy = await response.json();
+    api.loadDocument({articleId:copy.id,markdown:copy.markdown,assets:copy.assets});
+    check(form().hidden, 'previous form closed');
+    const fields = $('[data-component="fold"]').querySelectorAll(':scope > p');
+    check(fields.length === 2 && fields[0].innerText === '第二篇标题' && fields[1].innerText === '补充资料', 'new detail values');
+    check(Array.from(fields).every(p=>p.isContentEditable && p.offsetHeight>0), 'both detail fields are directly editable');
+
+    const photos = Array.from($('[data-component="phototap"]').querySelectorAll(':scope > figure'));
+    check(photos.length === 2 && photos.map(f=>f.querySelector('figcaption').innerText).join('/') === '之前/之后', 'both original photos retain captions');
+    for (const figure of photos) {
+      const img = figure.querySelector('img');
+      await img.decode();
+      check(new URL(img.src).pathname === '/api/articles/'+encodeURIComponent(copy.id)+'/assets/'+encodeURIComponent('取景.png'), 'original belongs to the open manuscript');
+      check(img.naturalWidth === 2 && img.getBoundingClientRect().width > 1, 'decoded original has real width');
+    }
+    api.restyle({outputMode:'static'});
+    const staticBody = $('[data-component="notice"] > p:nth-child(2)');
+    staticBody.focus();
+    staticBody.replaceChildren('第一行', document.createElement('br'), '第二行');
+    staticBody.dispatchEvent(new Event('input',{bubbles:true}));
+    staticBody.blur();
+    check(api.getMarkdown().includes(':::fold\\n第二篇标题\\n---\\n第一行\\n第二行\\n:::'), 'static preview preserves editable multiline source');
+    return JSON.stringify(errors);
+  `, true, true);
+});
+
+test('photo stages, original captions and copied HTML retain the actual manuscript images', {skip:process.platform !== 'darwin'}, async t => {
+  const photos = [['甲.png','#ff0000'],['乙 (2).png','#00ff00'],['丙.png','#0000ff']];
+  const lines = photos.map(([name],i) => '![' + ['红','绿','蓝'][i] + '图](<assets/' + name + '>)');
+  const markdown = ['photoplay','phototap'].map(id => [':::'+id,...lines,':::'].join('\n')).join('\n\n');
+  const inspect = `
+    const errors = [];
+    const check = (ok,label) => { if (!ok) errors.push(label); };
+    async function inspectPhotos(root, copied) {
+      for (const id of ['photoplay','phototap']) {
+        const block = root.querySelector('[data-component="'+id+'"]');
+        const originals = [...block.querySelectorAll(':scope > figure')];
+        check(originals.map(f=>f.querySelector('figcaption').textContent).join() === '红图,绿图,蓝图', id+' original captions');
+        const colors = [];
+        for (const frame of block.querySelectorAll('img,svg[style*="background-image"]')) {
+          const src = frame.localName === 'img' ? frame.src : frame.style.backgroundImage.slice(4,-1).replace(/^"|"$/g,'');
+          check(copied ? src.startsWith('data:image/') : new URL(src,location.href).pathname.includes('/assets/'), id+' source '+frame.localName);
+          const image = new Image();
+          image.src = src;
+          await image.decode();
+          const context = document.createElement('canvas').getContext('2d');
+          context.drawImage(image,0,0);
+          colors.push(Array.from(context.getImageData(0,0,1,1).data).slice(0,3).indexOf(255));
+        }
+        check(colors.join() === (id==='photoplay' ? '0,1,2,0,1,2' : '0,1,0,1,2'), id+' frame/original pixels '+colors);
+      }
+    }
+    const canvas = () => document.querySelector('.tiptap-canvas');
+  `;
+  await editorProbe(t, {title:'图集画布',markdown}, inspect + `
+    await inspectPhotos(canvas(),false);
+    const panel = canvas().querySelector('[data-component="photoplay"]').closest('.wx-component-node');
+    panel.querySelector('.wx-node-btn').click();
+    panel.querySelector('[aria-label="上移第 3 张图片"]').click();
+    const md = window.wxNativeCanvas.getMarkdown();
+    const original = await fetch(articlePath).then(r=>r.json());
+    const response = await fetch(articlePath,{method:'PUT',headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf},
+      body:JSON.stringify({revision:original.revision,markdown:md})});
+    check(response.ok,'save photo order');
+    const saved = await fetch(articlePath).then(r=>r.json());
+    check(saved.markdown.includes(${JSON.stringify([lines[0],lines[2],lines[1]].join('\n'))}), 'saved captions, paths and order');
+    return JSON.stringify(errors);
+  `, photos, true);
+  await editorProbe(t, {title:'图集复制',markdown}, inspect + `
+    while (!canvas()?.querySelector('[data-component="photoplay"]') || document.querySelector('.workspace').inert) await new Promise(r=>setTimeout(r,20));
+    await inspectPhotos(canvas(),false);
+    let copied;
+    Object.defineProperty(navigator,'clipboard',{value:{write:async items=>{ copied=items[0]; }}});
+    document.getElementById('copy-body').click();
+    for (let n=0;n<100&&!copied;n++) await new Promise(r=>setTimeout(r,20));
+    if (!copied) throw Error('Copy did not deliver a clipboard item');
+    const staging = document.createElement('div');
+    staging.innerHTML = await (await copied.getType('text/html')).text();
+    await inspectPhotos(staging,true);
+    const text = await (await copied.getType('text/plain')).text();
+    check(['红图','绿图','蓝图'].every(label=>text.split(label).length === 3), 'one plain-text caption per original');
+    const search = document.getElementById('effect-search');
+    search.value = 'photoplay';
+    search.dispatchEvent(new Event('input'));
+    const tile = document.querySelector('#catalog-effects [data-component="photoplay"]');
+    check(tile.querySelector('svg').style.backgroundImage.includes('/template-photo.svg'), 'catalog sample background');
+    return JSON.stringify(errors);
+  `, photos);
 });

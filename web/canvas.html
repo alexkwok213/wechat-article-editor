@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>公众号所见即所得画布</title>
+  <link rel="stylesheet" href="/editor.css">
+  <link rel="stylesheet" href="/canvas.css">
+  <script src="/dist/writer.js" defer></script>
+  <script src="/canvas.js" type="module"></script>
+</head>
+<body class="native-embedded-canvas">
+  <div id="page-scroll">
+    <div class="writing-sheet">
+      <section id="doc-canvas" aria-label="文档正文">
+        <div id="doc-blocks"></div>
+        <div id="doc-gutter" hidden>
+          <button type="button" id="doc-plus" aria-label="段落与插入" aria-haspopup="menu" aria-controls="doc-menu" title="点击插入或转换当前行（也可输入 /）">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.8v8.4M7.8 12h8.4"/></svg>
+          </button>
+          <button type="button" id="doc-drag" aria-label="拖拽调整段落顺序" title="按住上下拖拽调整顺序">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="9" cy="6" r="1.4" fill="currentColor" stroke="none"/>
+              <circle cx="15" cy="6" r="1.4" fill="currentColor" stroke="none"/>
+              <circle cx="9" cy="12" r="1.4" fill="currentColor" stroke="none"/>
+              <circle cx="15" cy="12" r="1.4" fill="currentColor" stroke="none"/>
+              <circle cx="9" cy="18" r="1.4" fill="currentColor" stroke="none"/>
+              <circle cx="15" cy="18" r="1.4" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>
+        </div>
+        <div id="doc-drop-line" hidden></div>
+      </section>
+    </div>
+  </div>
+
+  <div id="find-bar" role="search" aria-label="查找与替换" hidden>
+    <div class="find-row">
+      <input id="find-input" type="search" placeholder="查找正文…" autocomplete="off" aria-label="查找内容">
+      <span id="find-count" class="find-count">0 / 0</span>
+      <button type="button" id="find-prev" title="上一个（⇧Enter）" aria-label="上一个匹配">↑</button>
+      <button type="button" id="find-next" title="下一个（Enter）" aria-label="下一个匹配">↓</button>
+      <button type="button" id="find-case" aria-pressed="false" title="区分大小写" aria-label="区分大小写">Aa</button>
+      <button type="button" id="find-toggle-replace" aria-expanded="false" title="展开或收起替换">替换</button>
+      <button type="button" id="find-close" class="icon-button" title="关闭（Esc）" aria-label="关闭查找">×</button>
+    </div>
+    <div id="find-replace-row" class="find-row" hidden>
+      <input id="replace-input" type="text" placeholder="替换为…" autocomplete="off" aria-label="替换为">
+      <button type="button" id="replace-one" class="find-action">替换</button>
+      <button type="button" id="replace-all" class="find-action">全部替换</button>
+    </div>
+  </div>
+
+  <textarea id="markdown" hidden aria-hidden="true"></textarea>
+  <div id="table-tools" role="toolbar" aria-label="表格编辑工具" hidden></div>
+  <div id="quick-selection-bar" role="toolbar" aria-label="快捷文字格式" hidden></div>
+  <div id="selection-tools" class="is-docked" role="toolbar" aria-label="选中文字样式" hidden></div>
+  <div id="doc-menu" role="menu" aria-label="段落与插入" hidden></div>
+  <div id="format-popover" role="menu" hidden></div>
+  <div id="color-wheel-popover" role="dialog" aria-label="调色板" hidden></div>
+</body>
+</html>

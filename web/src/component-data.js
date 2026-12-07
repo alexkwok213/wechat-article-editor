@@ -115,7 +115,7 @@ export function serializeComponentData(id, data) {
   }
 
   if (name === 'timeline' || name === 'metrics') {
-    const fallbackA = name === 'metrics' ? '98%' : '时间';
+    const fallbackA = id === 'percentbars' ? '—' : (name === 'metrics' ? '98%' : '时间');
     const fallbackB = name === 'metrics' ? '指标说明' : '事件';
     const items = (data?.items || [])
       .map(item => ({

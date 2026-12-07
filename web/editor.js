@@ -4,7 +4,7 @@ import { effectPattern } from './effects.mjs';
 'use strict';
 
 const byId = id => document.getElementById(id);
-const fields = ['title', 'author', 'digest', 'markdown', 'font', 'layout', 'lineHeight', 'paragraphGap', 'letterSpacing', 'accentColor', 'firstIndent', 'sidePadding', 'cover', 'sourceUrl', 'comments'];
+const fields = ['title', 'author', 'digest', 'markdown', 'font', 'layout', 'lineHeight', 'paragraphGap', 'letterSpacing', 'accentColor', 'firstIndent', 'sidePadding', 'outputMode', 'cover', 'sourceUrl', 'comments'];
 const articleKey = 'wechat-editor:last-article';
 const nativeAccountSetup = window.webkit?.messageHandlers?.accountSetup;
 if (nativeAccountSetup) document.documentElement.classList.add('is-desktop-mac');
@@ -198,9 +198,7 @@ function sampleCard(item, theme = false) {
     const sampleImage = {src:'data:image/png;base64,AA==', width:240, height:160};
     page.innerHTML = theme ? item.sample : renderWechatArticle(item.example, () => sampleImage, {
       template: chosenTheme, accentColor: byId('accentColor').value, linkAnswers: false
-    }).html;
-    page.querySelectorAll('img').forEach(img => { img.src = '/template-photo.svg'; });
-    page.querySelectorAll('image').forEach(img => img.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '/template-photo.svg'));
+    }).html.replaceAll(sampleImage.src, '/template-photo.svg');
     page.querySelectorAll('animate, animateMotion, set').forEach(el => el.remove());
     page.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
     sample.append(page);
@@ -296,48 +294,16 @@ function buildCatalog() {
     byId('effects-dialog').showModal();
     dialogSearch.focus();
   };
-  const skeletons = [
-    {
-      name: '城市观察 · 街区手记',
-      desc: '眉题、现场手记和采访对话',
-      md: ':::quiettitle\n桥边的早市｜城市观察\n:::\n\n天刚亮，第一批摊主把车停在桥下。沿着河往前走，记录这条街怎样醒来。\n\n:::rulecard\n现场手记\n---\n补上你观察到的时间、地点和一个具体细节。\n:::\n\n:::bubblecard\n今天最早来的是谁？\n---\n在这里写下受访者的原话。\n:::'
-    },
-    {
-      name: '活动招募 · 周末邀请',
-      desc: '活动题签、票根和时间安排',
-      md: ':::frametitle\n一起去散步｜周末邀请\n:::\n\n从旧桥出发，用一个上午认识河边的店铺与街坊。\n\n:::ticketcard\n活动信息\n---\n集合地点：桥南入口\n请填写确切日期、参与方式和联系人。\n:::\n\n:::timeline\n09:00｜集合并分发路线图\n09:30｜沿岸步行\n11:00｜交换各自的观察笔记\n:::'
-    },
-    {
-      name: '深度长文骨架',
-      desc: '开篇钩子 + 三段论小标题 + 金句总结',
-      md: '> 一句话点出核心洞察，吸引读者继续往下看。\n\n## 一、为什么这件事现在值得重新思考\n\n在这里交代背景与痛点，用一个具体场景引入主题。\n\n## 二、拆解背后的关键逻辑\n\n- **第一层**：写清核心原因或事实依据\n- **第二层**：补充常见误区与反面案例\n- **第三层**：给出可落地的判断标准\n\n:::quote\n真正拉开差距的，往往不是知道多少，而是把关键动作做到位。\n---\n本文核心观点\n:::\n\n## 三、给读者的行动建议\n\n用 2 到 3 句收束全文，并引导读者在评论区交流。'
-    },
-    {
-      name: '观点对比拆解',
-      desc: '误区 vs 正确做法双栏对照 + 案例说明',
-      md: '很多人做这件事之所以事倍功半，往往卡在第一步的理解偏差上。\n\n## 两种思路的核心差别\n\n:::compare\n**常见误区**\n只盯着表面技巧，忽略了底层节奏与读者注意力。\n---\n**更稳妥的做法**\n先确定核心表达，再用清晰结构把重点一步步推出来。\n:::\n\n## 实操中怎么落地\n\n1. 先写出读者最关心的一个问题\n2. 用具体数据或亲身经历做支撑\n3. 结尾给出立即可用的检查清单'
-    },
-    {
-      name: '步骤教程指南',
-      desc: '动态步骤卡片 + 常见问题点击揭晓',
-      md: '这篇教程按真实操作顺序整理，跟着做一遍就能跑通。\n\n## 操作流程一览\n\n:::steps\n准备工作：确认账号与素材齐全\n核心配置：按模板完成关键参数设置\n核对验收：预览手机端效果后同步草稿\n:::\n\n## 常见问题自查\n\n:::reveal\n如果某一步效果和预期不一致，最先应该检查什么？\n---\n优先检查素材格式、字数上限以及是否已点击保存更新预览。\n:::'
-    },
-    {
-      name: '工具 / 好物测评',
-      desc: '核心结论 + 三列对比表 + 适用人群',
-      md: '> **一句话结论**：适合追求效率与省心体验的读者，下面拆解真实优缺点。\n\n## 核心参数对比\n\n| 对比维度 | 方案 A | 方案 B |\n| --- | --- | --- |\n| 上手门槛 | 极低，开箱即用 | 需要一定配置 |\n| 核心亮点 | 体验稳定、细节扎实 | 可定制空间更大 |\n| 适合人群 | 日常高频创作者 | 重度折腾玩家 |\n\n## 实际体验与建议\n\n结合你的使用场景给出最终选购或使用建议。'
-    }
-  ];
   const skelBox = byId('catalog-skeletons');
   if (skelBox) {
     skelBox.replaceChildren();
-    for (const sk of skeletons) {
+    for (const sk of catalog.articleTemplates) {
       const card = node('button', 'skeleton-card');
       card.type = 'button';
-      card.append(node('strong', '', sk.name), node('span', '', sk.desc));
+      card.append(node('strong', '', sk.name), node('span', '', sk.description));
       onPress(card, () => {
-        if (inDocumentMode()) writer.insertMarkdown(sk.md);
-        else insertText(sk.md, { block: true });
+        if (inDocumentMode()) writer.insertMarkdown(sk.markdown);
+        else insertText(sk.markdown, { block: true });
         notify('已插入「' + sk.name + '」。');
       });
       skelBox.append(card);
@@ -1282,16 +1248,20 @@ function uploadFiles(files, options = {}) {
   return task;
 }
 
-async function uploadBatch(files, { insertAtCaret = false } = {}) {
+async function uploadBatch(files, { insertAtCaret = false, insertBeside } = {}) {
   if (!files.length) return;
-  if (insertAtCaret) notify('正在上传 ' + files.length + ' 张图片…');
-  await save({ auto: insertAtCaret });
+  const articleId = current.id;
+  if (insertAtCaret || insertBeside) notify('正在上传 ' + files.length + ' 张图片…');
+  await save({ auto: Boolean(insertAtCaret || insertBeside) });
   let count = 0;
   const uploaded = [];
   try {
     for (const rawFile of files) {
-      const { file, name } = await prepareUploadFile(rawFile, current.assets, insertAtCaret);
+      if (current.id !== articleId) return uploaded;
+      const { file, name } = await prepareUploadFile(rawFile, current.assets, Boolean(insertAtCaret || insertBeside));
+      if (current.id !== articleId) return uploaded;
       const doc = await api(articlePath('/assets?name=' + encodeURIComponent(name)), { method: 'POST', file });
+      if (current.id !== articleId) return uploaded;
       current = { ...current, revision: doc.revision, assets: doc.assets };
       syncCoverSelect(doc.assets);
       drawAssets();
@@ -1305,9 +1275,10 @@ async function uploadBatch(files, { insertAtCaret = false } = {}) {
   } catch (error) {
     throw Error((count ? '已上传 ' + count + ' 张。' : '') + error.message);
   } finally {
-    if (!insertAtCaret) await preview();
+    if (!insertAtCaret && !insertBeside) await preview();
   }
-  notify(insertAtCaret ? '已上传并插入 ' + count + ' 张图片。' : '已上传 ' + count + ' 张图片。');
+  const inserted = insertAtCaret || (insertBeside && inDocumentMode() && insertBeside(uploaded));
+  notify(inserted ? '已上传并插入 ' + count + ' 张图片。' : '已上传 ' + count + ' 张图片。');
   return uploaded;
 }
 
@@ -1315,6 +1286,9 @@ function plainBody() {
   const template = document.createElement('template');
   template.innerHTML = lastPreview.html;
   const clone = template.content;
+  for (const gallery of clone.querySelectorAll('[data-component="photoplay"], [data-component="phototap"]')) {
+    gallery.replaceChildren(...gallery.querySelectorAll(':scope > figure'));
+  }
   clone.querySelectorAll('svg').forEach(svg => svg.remove());
   clone.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
   for (const list of clone.querySelectorAll('ol, ul')) {
@@ -1867,10 +1841,11 @@ function bindFormatToolbar() {
   stepUp.setAttribute('aria-label', '增大字号');
   const stepSize = dir => {
     const base = currentSize || 16;
-    let idx = sizeSteps.findIndex(v => v >= base);
-    if (idx < 0) idx = sizeSteps.length - 1;
-    const nextIdx = Math.max(0, Math.min(sizeSteps.length - 1, idx + dir));
-    applyFormat('size:' + sizeSteps[nextIdx]);
+    let idx = dir > 0
+      ? sizeSteps.findIndex(v => v > base)
+      : sizeSteps.findLastIndex(v => v < base);
+    if (idx < 0) idx = dir > 0 ? sizeSteps.length - 1 : 0;
+    applyFormat('size:' + sizeSteps[idx]);
   };
   onPress(stepDown, () => stepSize(-1));
   onPress(stepUp, () => stepSize(1));
@@ -2685,6 +2660,7 @@ function bindFormatToolbar() {
   const firstIndentCtrl = makeSyncedSelect('firstIndent', '首行缩进');
   const sidePaddingCtrl = makeSyncedSelect('sidePadding', '左右留白');
 
+  const outputModeCtrl = makeSyncedSelect('outputMode', '组件输出');
   const themeDiv = node('div', 'sel-divider');
   const themeTitle = node('div', 'sel-sec-title', '整篇主题');
   const themeRow = node('div', 'sel-row sel-inline-row');
@@ -2723,7 +2699,7 @@ function bindFormatToolbar() {
     onPress(b, () => applyFormat(cmd));
     blockGrid.append(b);
   }
-  layoutPane.append(spacingTitle, lineHeightCtrl.row, paraGapCtrl.row, letterSpaceCtrl.row, firstIndentCtrl.row, sidePaddingCtrl.row, themeDiv, themeTitle, themeRow, caseDiv, caseTitle, caseSeg, blockDiv, blockTitle, blockGrid);
+  layoutPane.append(spacingTitle, lineHeightCtrl.row, paraGapCtrl.row, letterSpaceCtrl.row, firstIndentCtrl.row, sidePaddingCtrl.row, themeDiv, themeTitle, themeRow, outputModeCtrl.row, caseDiv, caseTitle, caseSeg, blockDiv, blockTitle, blockGrid);
 
   function switchInspectorTab(tab) {
     const isStyle = tab === 'style';
@@ -2737,6 +2713,7 @@ function bindFormatToolbar() {
       letterSpaceCtrl.sel.value = byId('letterSpacing')?.value ?? '';
       firstIndentCtrl.sel.value = byId('firstIndent')?.value ?? '';
       sidePaddingCtrl.sel.value = byId('sidePadding')?.value ?? '';
+      outputModeCtrl.sel.value = byId('outputMode')?.value ?? '';
       if (chosenTheme) themeSel.value = chosenTheme;
     }
   }
@@ -2827,8 +2804,11 @@ function bindFormatToolbar() {
     const foundFont = state.font && fontList.find(f => f.id === state.font);
     fontLabel.textContent = foundFont ? foundFont.name : '默认字体';
 
-    currentSize = Number(state.size) || 0;
+    const explicitSize = Number(state.size) || 0;
+    const computedSize = Number(state.computedSize) || 0;
+    currentSize = explicitSize || computedSize || 0;
     sizeLabel.textContent = currentSize ? currentSize + ' px' : '默认';
+    sizeBtn.classList.toggle('is-inherited', !explicitSize && Boolean(computedSize));
 
     if (state.color) {
       colorCtrl.swatch.classList.remove('is-default');
@@ -2855,6 +2835,7 @@ function bindFormatToolbar() {
     letterSpaceCtrl.sel.value = byId('letterSpacing')?.value ?? '';
     firstIndentCtrl.sel.value = byId('firstIndent')?.value ?? '';
     sidePaddingCtrl.sel.value = byId('sidePadding')?.value ?? '';
+    outputModeCtrl.sel.value = byId('outputMode')?.value ?? '';
     if (chosenTheme) themeSel.value = chosenTheme;
   }
 
@@ -2993,7 +2974,7 @@ function bind() {
   const pane = byId('write-pane');
   let syncSelectionBar;
   writer = window.createDocumentWriter({
-    render: renderWechatArticle, options: () => ({template:chosenTheme, font:byId("font").value, layout:byId("layout").value, lineHeight:byId("lineHeight").value, paragraphGap:byId("paragraphGap").value, letterSpacing:byId("letterSpacing").value, accentColor:byId("accentColor").value, firstIndent:byId("firstIndent").value, sidePadding:byId("sidePadding").value}),
+    render: renderWechatArticle, options: () => ({template:chosenTheme, font:byId("font").value, layout:byId("layout").value, lineHeight:byId("lineHeight").value, paragraphGap:byId("paragraphGap").value, letterSpacing:byId("letterSpacing").value, accentColor:byId("accentColor").value, firstIndent:byId("firstIndent").value, sidePadding:byId("sidePadding").value, outputMode:byId("outputMode").value}),
     root: byId('doc-canvas'), source: byId('markdown'), getTitle: () => byId('title').value,
     assetUrl: reference => {
       const name = reference.replaceAll('\\', '/').split('/').at(-1);
@@ -3008,7 +2989,8 @@ function bind() {
       if (active) notify(locked ? '格式刷已锁定连刷：拖选多处文字可连续刷入，按 Esc 退出。' : '格式刷已吸取样式：拖选目标文字即可刷入，按 Esc 取消。');
     },
     onChange: edit,
-    onUploadImages: files => run(() => uploadFiles(files, { insertAtCaret: true }), { lock: false }),
+    onUploadImages: (files, insertBeside) =>
+      run(() => uploadFiles(files, { insertAtCaret: !insertBeside, insertBeside }), { lock: false }),
     onSelectionUpdate: state => {
       for (const key of ['bold', 'italic', 'underline', 'strike', 'link']) {
         for (const btn of document.querySelectorAll('[data-format="' + key + '"]')) {
@@ -3278,7 +3260,7 @@ function bind() {
   });
   for (const field of fields) {
     byId(field).addEventListener('input', () => {
-      if (['font', 'layout', 'lineHeight', 'paragraphGap', 'letterSpacing', 'accentColor', 'firstIndent', 'sidePadding'].includes(field)) {
+      if (['font', 'layout', 'lineHeight', 'paragraphGap', 'letterSpacing', 'accentColor', 'firstIndent', 'sidePadding', 'outputMode'].includes(field)) {
         writer.restyle();
         updateBaseFormatSummary();
       }
@@ -3381,11 +3363,23 @@ function bind() {
   action('cloud-assets', () => showCloudMaterials(false), {lock:false});
   action('more-materials', () => showCloudMaterials(true), {lock:false});
   const zoomSelect = byId('zoom-select');
+  const writingSheet = document.querySelector('.writing-sheet');
+  function syncSheetZoomBox() {
+    if (!writingSheet) return;
+    const z = parseFloat(document.documentElement.style.getPropertyValue('--sheet-zoom')) || 1;
+    writingSheet.dataset.zoomed = String(z !== 1);
+    const extraH = z === 1 ? 0 : Math.round(writingSheet.offsetHeight * (z - 1));
+    writingSheet.style.setProperty('--sheet-zoom-margin', extraH + 'px');
+  }
+  if (writingSheet) {
+    new ResizeObserver(() => syncSheetZoomBox()).observe(writingSheet);
+  }
   function setZoomValue(val, persist = true) {
     if (!zoomSelect) return;
     if (![...zoomSelect.options].some(o => o.value === val)) return;
     zoomSelect.value = val;
     document.documentElement.style.setProperty('--sheet-zoom', val);
+    syncSheetZoomBox();
     if (persist) {
       try { localStorage.setItem('wechat-editor:zoom', val); } catch {}
       savePrefsPatch({ zoom: val });
@@ -3751,7 +3745,7 @@ function bind() {
       const checks = [];
       const titleLen = [...title].length;
       if (!title) checks.push(['error', '未填写文章标题（发表前必填）。']);
-      else if (titleLen > 32) checks.push(['error', '标题当前 ' + titleLen + ' 字，超过微信 32 字上限。']);
+      else if (titleLen > 32) checks.push(['error', '标题当前 ' + titleLen + ' 字，超过微信草稿接口 32 字上限。']);
       else checks.push(['ok', '标题长度符合规范（' + titleLen + '/32 字）。']);
 
       const digestLen = [...digest].length;

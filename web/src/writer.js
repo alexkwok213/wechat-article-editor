@@ -4,9 +4,10 @@ import { Editor, Extension, markInputRule } from '@tiptap/core';
 import { closeHistory } from '@tiptap/pm/history';
 import { EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { normalizeParagraphRule, paragraphRuleCSS } from '../../lib/paragraph-styles.mjs';
-import { effectById } from '../../lib/effects.mjs';
+import { effectById, alerts, alertBoxStyle } from '../../lib/effects.mjs';
 import { parseComponentData } from './component-data.js';
 import StarterKit from '@tiptap/starter-kit';
+import { HorizontalRule } from '@tiptap/extension-horizontal-rule';
 import TextAlign from '@tiptap/extension-text-align';
 import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -18,6 +19,7 @@ import {
   InlineSize,
   InlineColor,
   InlineBg,
+  WechatImageRow,
   createWechatImage,
   createWechatComponent
 } from './extensions.js';
@@ -87,7 +89,21 @@ window.createDocumentWriter = function ({
   const gutter = document.querySelector('#doc-gutter');
   const plus = document.querySelector('#doc-plus');
   const dragHandle = document.querySelector('#doc-drag');
+  const gapInsert = document.createElement('button');
+  gapInsert.type = 'button';
+  gapInsert.id = 'doc-gap-insert';
+  gapInsert.setAttribute('aria-label', '两段之间插入新行');
+  gapInsert.title = '在此两段之间插入新行';
+  gapInsert.innerHTML = plus.innerHTML;
+  gapInsert.hidden = true;
+  root.append(gapInsert);
+  let gapInsertPos = null;
   const dropLine = document.querySelector('#doc-drop-line');
+  const imageDropLine = node('div');
+  imageDropLine.id = 'doc-image-drop-line';
+  imageDropLine.setAttribute('aria-hidden', 'true');
+  imageDropLine.hidden = true;
+  document.body.append(imageDropLine);
   const menu = document.querySelector('#doc-menu');
   const tableTools = document.getElementById('table-tools');
   const quickBar = document.getElementById('quick-selection-bar');
@@ -97,19 +113,35 @@ window.createDocumentWriter = function ({
   const pageScroll = document.getElementById('page-scroll');
 
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const emptyParagraphRules = Object.freeze({});
   let outlineDoc, headings = [], lastHeading = -1;
   let syncing = false;
   let slashActive = false;
-  let slashQuery = '';
+  let slashTriggerText = '';
   let slashSelected = 0;
   let slashItems = [];
   let menuScrollTop = 0;
   let hoverBlockEl = null;
+  let hoverListItemEl = null;
+  let gutterBlockEl = null;
   let menuTarget = null;
   let isPointerDownInHost = false;
+  let isComposing = false;
+  let mdSyncTimer = null;
+  let gutterRaf = 0;
+  let pointerRaf = 0;
+  let lastPointerTarget = null;
+  let lastPointerX = 0;
+  let lastPointerY = 0;
   let lastNonEmptyRange = null;
+  let loadedDocument = 0;
+  let colorSelection = null;
+  let activeCaption = null;
   let draggedBlock = null;
+  let gutterPress = null;
   let dropTarget = null;
+  let dragScrollFrame = 0;
+  let suppressDragClick = false;
   let painterMarks = null;
   let painterLocked = false;
 
@@ -147,6 +179,10 @@ window.createDocumentWriter = function ({
           rules.push(`${selector} { ${paragraphRuleCSS(rule, id).slice(1)} }`);
           if (rule.color) rules.push(`${selector} :is(strong, a, code) { color:inherit; }`);
         }
+        for (const [kind, alert] of Object.entries(alerts)) {
+          const selector = `.tiptap-canvas > blockquote[data-alert="${kind}"]`;
+          rules.push(`${selector} { ${alertBoxStyle(alert)};color:inherit; } ${selector}::before { content:"${alert.label}";display:block;margin-bottom:4px;font-weight:650;color:${alert.ink}; }`);
+        }
         blockStyles.textContent = rules.join('\n');
         host.style.fontFamily = section.style.fontFamily;
         host.style.fontSize = section.style.fontSize;
@@ -170,6 +206,7 @@ window.createDocumentWriter = function ({
     extensions: [
       StarterKit.configure({
         heading: { levels: [1, 2, 3, 4, 5, 6] },
+        horizontalRule: false,
         link: {
           openOnClick: false,
           autolink: false,
@@ -177,11 +214,33 @@ window.createDocumentWriter = function ({
         },
         underline: true
       }),
+      HorizontalRule.extend({
+        addNodeView() {
+          return ({ node: divider, getPos }) => {
+            const dom = node('div', 'wx-divider-node');
+            const remove = node('button', 'wx-divider-delete', '删除分隔线');
+            remove.type = 'button';
+            remove.tabIndex = 0;
+            remove.setAttribute('aria-label', '删除分隔线');
+            dom.append(node('hr'), remove);
+            remove.onclick = () => {
+              const pos = getPos();
+              if (typeof pos === 'number') deleteBlockAt(pos, divider.nodeSize);
+            };
+            return { dom, stopEvent: event => remove.contains(event.target), ignoreMutation: () => true };
+          };
+        }
+      }),
       Extension.create({
         name:'documentParagraphStyles',
         addGlobalAttributes() {
           return [
             {types:['doc'], attributes:{paragraphStyles:{default:null, rendered:false}}},
+            {types:['blockquote'], attributes:{alertKind:{
+              default:null,
+              parseHTML:el => Object.hasOwn(alerts, el.dataset.alert) ? el.dataset.alert : null,
+              renderHTML:attrs => attrs.alertKind ? {'data-alert':attrs.alertKind} : {}
+            }}},
             {types:['paragraph'], attributes:{paragraphStyle:{
               default:null,
               parseHTML:el => {
@@ -209,7 +268,15 @@ window.createDocumentWriter = function ({
       InlineSize,
       InlineColor,
       InlineBg,
-      createWechatImage({ getAssetUrl: assetUrl, getAssets }),
+      WechatImageRow,
+      createWechatImage({
+        getAssetUrl: assetUrl,
+        getAssets,
+        onCaptionFocus(input, getPos) {
+          activeCaption = { input, getPos };
+          emitSelectionState();
+        }
+      }),
       createWechatComponent({
         getAssetUrl: assetUrl,
         getAssets,
@@ -228,6 +295,19 @@ window.createDocumentWriter = function ({
         return sanitizePastedHTML(html);
       },
       handleKeyDown(view, event) {
+        if (isComposing || event.isComposing || event.keyCode === 229) return false;
+        if (event.key === 'Tab' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+          if (editor.isActive('listItem')) {
+            event.preventDefault();
+            return event.shiftKey
+              ? editor.commands.liftListItem('listItem')
+              : editor.commands.sinkListItem('listItem');
+          }
+          if (!editor.isActive('table') && !editor.isActive('codeBlock') && !event.shiftKey) {
+            event.preventDefault();
+            return editor.commands.insertContent('\u3000\u3000');
+          }
+        }
         if (event.key === 'Escape' && painterMarks) {
           event.preventDefault();
           stopFormatPainter();
@@ -296,49 +376,123 @@ window.createDocumentWriter = function ({
         return true;
       }
     },
-    onUpdate({ editor: ed }) {
+    onUpdate({ editor: ed, transaction }) {
       if (syncing) return;
       if (styledRules !== ed.state.doc.attrs.paragraphStyles) applyThemeStyles();
-      const md = tiptapToMarkdown(ed.getJSON());
-      if (source.value !== md) {
-        source.value = md;
-        onChange();
+      const isStructural = Boolean(
+        transaction?.getMeta('paste') ||
+        transaction?.getMeta('drop') ||
+        !transaction?.steps?.length ||
+        transaction.steps.length > 1 ||
+        (transaction.steps[0]?.slice?.content?.childCount || 0) > 1
+      );
+      if (isComposing || !isStructural) {
+        scheduleMarkdownSync();
+      } else {
+        flushMarkdownSync();
       }
-      // Slash command real-time search when paragraph starts with / or ／.
-      const { $from, empty } = ed.state.selection;
-      const text = $from.parent.textContent;
-      if (empty && $from.parent.type.name === 'paragraph' && /^[\/／][^\s]{0,20}$/.test(text)) {
-        openMenu(true, text.slice(1));
-      } else if (!menu.hidden && slashActive) {
-        closeMenu();
+      if (!isComposing) {
+        updateSlashMenu(ed);
+        emitSelectionState();
+        if (isStructural) emitOutline();
       }
-      emitSelectionState();
-      emitOutline();
       updateTableTools();
-      positionGutter();
+      scheduleGutterPosition();
     },
     onSelectionUpdate() {
+      hoverBlockEl = null;
+      hoverListItemEl = null;
+      if (!gutterPress) gapInsert.hidden = true;
       const { empty, from, to } = editor.state.selection;
+      if (slashActive && (!empty || editor.state.selection.$from.parent.textContent !== slashTriggerText)) closeMenu();
       if (!empty) lastNonEmptyRange = { from, to };
+      else if (document.activeElement === editor.view.dom) lastNonEmptyRange = null;
       emitSelectionState();
       emitOutline();
       updateSelectionTools();
       updateTableTools();
-      positionGutter();
+      scheduleGutterPosition();
+    },
+    onTransaction({ transaction }) {
+      if (colorSelection) colorSelection = colorSelection.map(transaction.mapping);
+      if (transaction.storedMarksSet && !transaction.docChanged) emitSelectionState();
     },
     onFocus() {
       emitSelectionState();
-      positionGutter();
+      scheduleGutterPosition();
+    },
+    onBlur() {
+      if (mdSyncTimer) flushMarkdownSync();
     }
   });
 
+  function flushMarkdownSync() {
+    if (mdSyncTimer) {
+      clearTimeout(mdSyncTimer);
+      mdSyncTimer = null;
+    }
+    const md = tiptapToMarkdown(editor.getJSON());
+    if (source.value !== md) {
+      source.value = md;
+      onChange();
+    }
+  }
+
+  function scheduleMarkdownSync() {
+    if (mdSyncTimer) clearTimeout(mdSyncTimer);
+    mdSyncTimer = setTimeout(() => {
+      mdSyncTimer = null;
+      if (syncing) return;
+      flushMarkdownSync();
+      emitOutline();
+    }, 120);
+  }
+
+  editor.view.dom.addEventListener('compositionstart', () => { isComposing = true; });
+  editor.view.dom.addEventListener('compositionend', () => {
+    isComposing = false;
+    updateSlashMenu(editor);
+    flushMarkdownSync();
+    emitSelectionState();
+    emitOutline();
+    scheduleGutterPosition();
+  });
+
+  function clearCaptionTarget(event) {
+    if (!activeCaption || event.target === activeCaption.input) return;
+    activeCaption = null;
+    emitSelectionState();
+  }
+  editor.view.dom.addEventListener('pointerdown', clearCaptionTarget, true);
+  editor.view.dom.addEventListener('focusin', clearCaptionTarget, true);
+  for (const event of ['pointerdown', 'keydown']) {
+    editor.view.dom.addEventListener(event, () => { colorSelection = null; }, true);
+  }
+  editor.view.dom.addEventListener('pointerdown', () => { lastNonEmptyRange = null; }, true);
+
+  function captionTarget() {
+    if (!activeCaption || !editor.view.dom.contains(activeCaption.input)) return null;
+    const pos = activeCaption.getPos();
+    const node = typeof pos === 'number' ? editor.state.doc.nodeAt(pos) : null;
+    return node?.type.name === 'wechatImage' ? { pos, node, input: activeCaption.input } : null;
+  }
+
   function getActiveState() {
-    const align = ['center', 'right', 'justify'].find(dir => editor.isActive({ textAlign: dir })) || 'left';
+    const caption = captionTarget();
+    const align = caption
+      ? caption.node.attrs.textAlign || 'left'
+      : ['center', 'right', 'justify'].find(dir => editor.isActive({ textAlign: dir })) || 'left';
     const headingLevel = [1, 2, 3, 4, 5, 6].find(level => editor.isActive('heading', { level })) || 0;
     const {$from, $to} = editor.state.selection;
     const bodySelection = $from.depth === 1 && $to.depth === 1 && editor.isActive('paragraph');
-    const rules = editor.state.doc.attrs.paragraphStyles || {};
+    const rules = editor.state.doc.attrs.paragraphStyles || emptyParagraphRules;
     const name = bodySelection ? editor.getAttributes('paragraph').paragraphStyle : null;
+    let computedSize = 0;
+    try {
+      const domAt = editor.view.domAtPos($from.pos);
+      const el = domAt.node.nodeType === Node.ELEMENT_NODE ? domAt.node : domAt.node.parentElement;
+      if (el) computedSize = Math.round(parseFloat(getComputedStyle(el).fontSize)) || 0;
+    } catch {}
     return {
       bodySelection, paragraphStyles:rules, namedStyle:name && Object.hasOwn(rules, name) ? name : null,
       bold: editor.isActive('bold'),
@@ -361,6 +515,7 @@ window.createDocumentWriter = function ({
       align,
       font: editor.getAttributes('inlineFont').font || '',
       size: editor.getAttributes('inlineSize').size || '',
+      computedSize,
       color: editor.getAttributes('inlineColor').color || '',
       bg: editor.getAttributes('inlineBg').bg || '',
       canUndo: editor.can().undo(),
@@ -424,18 +579,11 @@ window.createDocumentWriter = function ({
   }
 
   function currentBlockDom() {
-    const pm = host.querySelector('.ProseMirror');
-    if (!pm) return null;
-    if (hoverBlockEl && pm.contains(hoverBlockEl)) return hoverBlockEl;
-    try {
-      const { from } = editor.state.selection;
-      const domAt = editor.view.domAtPos(from);
-      let el = domAt.node.nodeType === Node.ELEMENT_NODE ? domAt.node : domAt.node.parentElement;
-      while (el && el.parentElement !== pm) el = el.parentElement;
-      if (el && el.parentElement === pm) return el;
-    } catch {
-      // Fallback to first block.
-    }
+    const pm = editor.view.dom;
+    if (hoverBlockEl?.parentElement === pm) return hoverBlockEl;
+    const current = currentTopBlockInfo();
+    const element = current && editor.view.nodeDOM(current.pos);
+    if (element?.parentElement === pm) return element;
     return pm.firstElementChild;
   }
 
@@ -445,20 +593,36 @@ window.createDocumentWriter = function ({
 
   const isCanvasHidden = () => root.hidden || !root.offsetParent;
 
+  function activeListItemIn(listEl) {
+    if (hoverListItemEl && listEl.contains(hoverListItemEl)) return hoverListItemEl;
+    try {
+      const domAt = editor.view.domAtPos(editor.state.selection.from);
+      const el = domAt.node.nodeType === Node.ELEMENT_NODE ? domAt.node : domAt.node.parentElement;
+      const li = el?.closest?.('li');
+      if (li && listEl.contains(li)) return li;
+    } catch {}
+    return listEl.firstElementChild;
+  }
+
   function positionGutter() {
+    if (gutterPress) return;
     const row = currentBlockDom();
     if (!row || isCanvasHidden() || !root.clientWidth) {
+      gutterBlockEl = null;
       gutter.hidden = true;
       return;
     }
+    gutterBlockEl = row;
     gutter.hidden = false;
     const zoom = sheetZoom();
-    const target = ['UL', 'OL', 'BLOCKQUOTE'].includes(row.tagName) && row.firstElementChild ? row.firstElementChild : row;
+    const target = ['UL', 'OL'].includes(row.tagName)
+      ? (activeListItemIn(row) || row)
+      : (row.tagName === 'BLOCKQUOTE' && row.firstElementChild ? row.firstElementChild : row);
     const targetRect = target.getBoundingClientRect();
     const rootRect = root.getBoundingClientRect();
     const gutterH = plus.offsetHeight || 26;
     let offset;
-    if (['HR', 'FIGURE', 'TABLE'].includes(row.tagName) || row.classList.contains('wx-component-node')) {
+    if (row.matches('hr, figure, table, .wx-component-node, .wx-divider-node')) {
       offset = Math.max(0, Math.min(8, (targetRect.height / zoom - gutterH) / 2));
     } else {
       const cs = getComputedStyle(target);
@@ -470,41 +634,62 @@ window.createDocumentWriter = function ({
     gutter.style.top = Math.max(0, top) + 'px';
   }
 
+  function scheduleGutterPosition() {
+    if (gutterRaf) return;
+    gutterRaf = requestAnimationFrame(() => {
+      gutterRaf = 0;
+      positionGutter();
+    });
+  }
+
   function topBlockPosFromDom(el) {
+    const pm = editor.view.dom;
+    if (el.parentElement !== pm) return null;
     try {
-      const rawPos = editor.view.posAtDOM(el, 0);
-      const $pos = editor.state.doc.resolve(rawPos);
-      const blockPos = $pos.depth >= 1 ? $pos.before(1) : rawPos;
-      const blockNode = editor.state.doc.nodeAt(blockPos);
-      return blockNode ? { pos: blockPos, node: blockNode } : null;
+      const index = Array.prototype.indexOf.call(pm.childNodes, el);
+      const pos = editor.view.posAtDOM(pm, index);
+      const blockNode = editor.state.doc.nodeAt(pos);
+      return blockNode ? { pos, node: blockNode } : null;
     } catch {
       return null;
+    }
+  }
+
+  function updateSlashMenu(ed) {
+    const { $from, empty } = ed.state.selection;
+    const text = $from.parent.textContent;
+    if (empty && $from.parent.type.name === 'paragraph' && /^[／/][^\s]{0,20}$/u.test(text) && $from.parentOffset === text.length) {
+      openMenu(true, text.slice(1));
+    } else if (slashActive) {
+      closeMenu();
     }
   }
 
   function clearSlashTrigger() {
     if (!slashActive) return;
     const { $from } = editor.state.selection;
-    if ($from.parent.type.name === 'paragraph' && /^[\/／]/.test($from.parent.textContent)) {
+    if ($from.parent.type.name === 'paragraph' && $from.parent.textContent === slashTriggerText) {
       const start = $from.start();
       const end = $from.end();
       editor.chain().deleteRange({ from: start, to: end }).run();
     }
     slashActive = false;
-    slashQuery = '';
+    slashTriggerText = '';
   }
 
   function focusMenuTarget(target, mode) {
-    if (!target) return;
+    if (!target) return true;
     const blockNode = editor.state.doc.nodeAt(target.pos);
-    if (!blockNode) return;
+    if (!blockNode) return false;
     const maxPos = editor.state.doc.content.size;
     if (mode === 'convert') {
       const { from, to } = editor.state.selection;
-      if (from > target.pos && to < target.pos + blockNode.nodeSize) return;
-      const selection = TextSelection.near(editor.state.doc.resolve(target.pos + 1));
-      editor.chain().focus().setTextSelection(selection.from).run();
-      return;
+      const end = target.pos + blockNode.nodeSize;
+      if (from > target.pos && to < end) return true;
+      const selection = TextSelection.findFrom(editor.state.doc.resolve(target.pos + 1), 1, true);
+      if (!selection || selection.from >= end) return false;
+      editor.view.dispatch(editor.state.tr.setSelection(selection));
+      return true;
     }
     if (blockNode.isTextblock) {
       const pos = blockNode.textContent.trim()
@@ -515,6 +700,7 @@ window.createDocumentWriter = function ({
       const afterPos = Math.min(target.pos + blockNode.nodeSize, maxPos);
       editor.chain().focus().setTextSelection(afterPos).run();
     }
+    return true;
   }
 
   function runMenuCommand(cmd) {
@@ -526,22 +712,29 @@ window.createDocumentWriter = function ({
       'tpl:checklist': '- ☑ 第一项：完成核心准备\n- ☑ 第二项：核对关键细节\n- ☐ 第三项：确认最终发布',
       'tpl:table3': '| 对比维度 | 方案 A | 方案 B |\n| --- | --- | --- |\n| 核心优势 | 描述优势 | 描述优势 |\n| 适用场景 | 场景说明 | 场景说明 |'
     };
-    if (convert || insertCmds.includes(cmd) || tplSnippets[cmd]) clearSlashTrigger();
+    clearSlashTrigger();
     closeMenu();
+    if (cmd === 'newline' && target) {
+      insertBlockAt(target.pos + target.node.nodeSize);
+      return;
+    }
     if (convert) {
-      focusMenuTarget(target, 'convert');
+      if (!focusMenuTarget(target, 'convert')) return;
       applyParagraphStyle(cmd);
+      flushMarkdownSync();
     } else if (insertCmds.includes(cmd)) {
       focusMenuTarget(target, 'insert');
       executeCommand(cmd);
+      flushMarkdownSync();
     } else if (tplSnippets[cmd]) {
       focusMenuTarget(target, 'insert');
       insertMarkdown(tplSnippets[cmd]);
-    } else if (cmd === 'wechat') {
-      onCommand?.('wechat');
+      flushMarkdownSync();
+    } else if (cmd === 'wechat' || cmd === 'effect') {
+      onCommand?.(cmd);
     } else {
       focusMenuTarget(target, 'insert');
-      onInsert(cmd, markup => insertMarkdown(markup));
+      onInsert(cmd, markup => { insertMarkdown(markup); flushMarkdownSync(); });
     }
   }
 
@@ -559,7 +752,14 @@ window.createDocumentWriter = function ({
     const target = menuTarget?.node || editor.state.selection.$from.parent;
     const named = target.type.name === 'paragraph' ? Object.entries(styledRules || {}).filter(([,rule]) => rule.name)
       .map(([cmd, rule]) => ({cmd, label:rule.name, group:'convert', mark:'T', keywords:[rule.name.toLowerCase()]})) : [];
-    const commands = named.length ? [...SLASH_COMMANDS.filter(c => c.group === 'convert'), ...named, ...SLASH_COMMANDS.filter(c => c.group !== 'convert')] : SLASH_COMMANDS;
+    const baseCommands = query
+      ? SLASH_COMMANDS
+      : [
+          ...SLASH_COMMANDS.filter(c => c.group !== 'wechat'),
+          { cmd: 'effect', mark: '✦', label: '更多公众号排版组件…', desc: '打开完整样式库（或输入 / 关键词直搜）', group: 'wechat', keywords: [] },
+          { cmd: 'wechat', mark: '❖', label: '微信后台组件', desc: '投票 / 视频号 / 小程序插入指引', group: 'wechat', keywords: [] }
+        ];
+    const commands = named.length ? [...baseCommands.filter(c => c.group === 'convert'), ...named, ...baseCommands.filter(c => c.group !== 'convert')] : baseCommands;
     slashItems = filterSlashCommands(query, commands);
     slashSelected = 0;
 
@@ -614,16 +814,17 @@ window.createDocumentWriter = function ({
     menu.hidden = true;
     plus.setAttribute('aria-expanded', 'false');
     slashActive = false;
-    slashQuery = '';
+    slashTriggerText = '';
     menuTarget = null;
   }
 
-  function openMenu(slash = false, query = '') {
+  function openMenu(slash = false, query = '', pressedRow = null) {
     slashActive = slash;
-    slashQuery = query;
+    slashTriggerText = slash ? editor.state.selection.$from.parent.textContent : '';
     menuScrollTop = pageScroll.scrollTop;
-    positionGutter();
-    const row = currentBlockDom();
+    if (!pressedRow?.isConnected) positionGutter();
+    // The row shown beside the button stays the target while the editor refocuses.
+    const row = pressedRow?.isConnected ? pressedRow : gutterBlockEl;
     menuTarget = !slash && row ? topBlockPosFromDom(row) : null;
     renderMenuItems(query);
     menu.hidden = false;
@@ -655,11 +856,26 @@ window.createDocumentWriter = function ({
     return to > from ? { from, to } : null;
   }
 
+  function beginColorPicking() {
+    const { selection } = editor.state;
+    const previousRange = selection.empty ? validSavedRange() : null;
+    colorSelection = (previousRange
+      ? TextSelection.create(editor.state.doc, previousRange.from, previousRange.to)
+      : selection).getBookmark();
+  }
+
   function applyColor(kind, value, { keepFocus = false } = {}) {
-    const targetRange = editor.state.selection.empty ? validSavedRange() : null;
+    const targetRange = editor.state.selection.empty && document.activeElement !== editor.view.dom ? validSavedRange() : null;
     let chain = editor.chain();
     if (!keepFocus) chain = chain.focus();
-    if (targetRange) chain = chain.setTextSelection(targetRange);
+    if (keepFocus && colorSelection) {
+      const selection = colorSelection.resolve(editor.state.doc);
+      if (!selection.eq(editor.state.selection)) {
+        chain = chain.command(({ tr }) => { tr.setSelection(selection); return true; });
+      }
+    } else if (targetRange) {
+      chain = chain.setTextSelection(targetRange);
+    }
     if (kind === 'color') {
       chain = value && value !== 'default' ? chain.setInlineColor(value) : chain.unsetInlineColor();
     } else if (kind === 'bg') {
@@ -693,6 +909,48 @@ window.createDocumentWriter = function ({
     return true;
   }
 
+  function mergeAdjacentLists() {
+    const { state } = editor;
+    const doc = state.doc;
+    const joinPositions = [];
+    let pos = 0;
+    let prev = null;
+    for (let i = 0; i < doc.childCount; i++) {
+      const child = doc.child(i);
+      if (prev && (child.type.name === 'orderedList' || child.type.name === 'bulletList') && child.type === prev.type) {
+        joinPositions.push(pos);
+      }
+      prev = child;
+      pos += child.nodeSize;
+    }
+    if (!joinPositions.length) return;
+    const tr = state.tr;
+    for (let i = joinPositions.length - 1; i >= 0; i--) {
+      const p = joinPositions[i];
+      if (tr.doc.resolve(p).parentOffset > 0) {
+        try { tr.join(p); } catch {}
+      }
+    }
+    if (tr.docChanged) editor.view.dispatch(tr);
+  }
+
+  function convertEnclosingList(targetTypeName) {
+    const { state } = editor;
+    const { $from } = state.selection;
+    for (let d = $from.depth; d >= 1; d--) {
+      const n = $from.node(d);
+      if (n.type.name === 'bulletList' || n.type.name === 'orderedList') {
+        const targetType = state.schema.nodes[targetTypeName];
+        if (!targetType || n.type === targetType) return false;
+        const listPos = $from.before(d);
+        editor.view.dispatch(state.tr.setNodeMarkup(listPos, targetType, targetTypeName === 'orderedList' ? { start: 1 } : null));
+        mergeAdjacentLists();
+        return true;
+      }
+    }
+    return false;
+  }
+
   function applyParagraphStyle(style) {
     const active = getActiveState();
     if (active.paragraphStyles[style]?.name && active.bodySelection) {
@@ -705,7 +963,15 @@ window.createDocumentWriter = function ({
     if (active.quote) chain.lift('blockquote');
     const list = style === 'ul' || style === 'ol';
     if ((active.ul || active.ol) && !list) chain.liftListItem('listItem');
-    if (list) return (style === 'ul' ? chain.toggleBulletList() : chain.toggleOrderedList()).run();
+    if (list) {
+      const targetType = style === 'ul' ? 'bulletList' : 'orderedList';
+      if ((active.ul && style === 'ol') || (active.ol && style === 'ul')) {
+        if (convertEnclosingList(targetType)) return true;
+      }
+      const ok = (style === 'ul' ? chain.toggleBulletList() : chain.toggleOrderedList()).run();
+      mergeAdjacentLists();
+      return ok;
+    }
     if (style === 'quote') {
       if (!active.paragraph) chain.setParagraph();
       return chain.setBlockquote().run();
@@ -732,12 +998,15 @@ window.createDocumentWriter = function ({
     return chain.run();
   }
 
-  function executeCommand(command) {
+  function executeCommand(command, { keepFocus = false } = {}) {
     if (!command) return false;
     const [kind, value] = command.split(':');
     const restoreInline = ['bold', 'italic', 'underline', 'strike', 'code', 'clearFormat', 'font', 'size', 'color', 'bg', 'preset', 'case'].includes(kind)
-      && editor.state.selection.empty && !tools.hidden ? validSavedRange() : null;
-    const startChain = () => restoreInline ? editor.chain().focus().setTextSelection(restoreInline) : editor.chain().focus();
+      && editor.state.selection.empty && document.activeElement !== editor.view.dom ? validSavedRange() : null;
+    const startChain = () => {
+      const chain = keepFocus ? editor.chain() : editor.chain().focus();
+      return restoreInline ? chain.setTextSelection(restoreInline) : chain;
+    };
     switch (kind) {
       case 'bold': return startChain().toggleBold().run();
       case 'italic': return startChain().toggleItalic().run();
@@ -762,9 +1031,9 @@ window.createDocumentWriter = function ({
           ? startChain().setInlineSize(Number(value)).run()
           : startChain().unsetInlineSize().run();
       case 'color':
-        return applyColor('color', value);
+        return applyColor('color', value, { keepFocus });
       case 'bg':
-        return applyColor('bg', value);
+        return applyColor('bg', value, { keepFocus });
       case 'case':
         return transformCase(value);
       case 'paragraph':
@@ -777,18 +1046,38 @@ window.createDocumentWriter = function ({
         return editor.chain().focus().toggleHeading({ level: 3 }).run();
       case 'h4':
         return editor.chain().focus().toggleHeading({ level: 4 }).run();
-      case 'ul':
-        return editor.chain().focus().toggleBulletList().run();
-      case 'ol':
-        return editor.chain().focus().toggleOrderedList().run();
+      case 'ul': {
+        if (editor.isActive('orderedList') && convertEnclosingList('bulletList')) return true;
+        const ok = editor.chain().focus().toggleBulletList().run();
+        mergeAdjacentLists();
+        return ok;
+      }
+      case 'ol': {
+        if (editor.isActive('bulletList') && convertEnclosingList('orderedList')) return true;
+        const ok = editor.chain().focus().toggleOrderedList().run();
+        mergeAdjacentLists();
+        return ok;
+      }
       case 'quote':
         return editor.chain().focus().toggleBlockquote().run();
       case 'divider':
         return editor.chain().focus().setHorizontalRule().run();
       case 'table':
         return editor.chain().focus().insertTable({ rows: 2, cols: 2, withHeaderRow: true }).run();
-      case 'align':
-        return editor.chain().focus().setTextAlign(value || 'left').run();
+      case 'align': {
+        const alignment = value || 'left';
+        const target = captionTarget();
+        if (!target) {
+          return editor.chain().focus().setTextAlign(alignment).run();
+        }
+        if (!['left', 'center', 'right', 'justify'].includes(alignment)) return false;
+        const { pos, node, input } = target;
+        const transaction = editor.state.tr;
+        if (input.value !== node.attrs.caption) transaction.setNodeAttribute(pos, 'caption', input.value);
+        if (node.attrs.textAlign !== alignment) transaction.setNodeAttribute(pos, 'textAlign', alignment);
+        if (transaction.docChanged) editor.view.dispatch(transaction);
+        return true;
+      }
       case 'newline':
         return editor.chain().focus().enter().run();
       case 'preset':
@@ -823,7 +1112,7 @@ window.createDocumentWriter = function ({
 
   function applyCustomPreset(preset) {
     if (!preset) return false;
-    const restore = editor.state.selection.empty && !tools.hidden ? validSavedRange() : null;
+    const restore = editor.state.selection.empty && document.activeElement !== editor.view.dom ? validSavedRange() : null;
     let chain = editor.chain().focus();
     if (restore) chain = chain.setTextSelection(restore);
     chain = chain.unsetAllMarks();
@@ -920,6 +1209,11 @@ window.createDocumentWriter = function ({
     if (isPointerDownInHost || isCanvasHidden() || !menu.hidden || !palette.hidden || (colorWheel && !colorWheel.hidden) || painterMarks) return;
     const sel = window.getSelection();
     if (!sel || !sel.anchorNode || !host.contains(sel.anchorNode)) return;
+    const anchorEl = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode.parentElement;
+    if (anchorEl?.closest('.wx-component-node, .wx-image-node')) {
+      if (quickBar) quickBar.hidden = true;
+      return;
+    }
     requestAnimationFrame(() => updateSelectionTools());
   });
 
@@ -942,6 +1236,34 @@ window.createDocumentWriter = function ({
     clearSlashTrigger();
     const nodes = names.map(name => ({ type: 'wechatImage', attrs: { src: name, caption: '' } }));
     editor.chain().focus().insertContent(nodes).run();
+  }
+
+  function imageAt(element) {
+    const parent = element?.parentElement;
+    const canvas = editor.view.dom;
+    if (parent !== canvas && !(parent?.matches('.wx-image-row') && parent.parentElement === canvas)) return null;
+    const pos = editor.view.posAtDOM(parent, Array.prototype.indexOf.call(parent.childNodes, element));
+    const image = editor.state.doc.nodeAt(pos);
+    return image?.type.name === 'wechatImage' ? { pos, image } : null;
+  }
+
+  function joinImageRow(target, images, moveFrom) {
+    const info = imageAt(target.element);
+    if (!info || !images.length) return false;
+    const { state } = editor;
+    const resolved = state.doc.resolve(info.pos);
+    const inRow = resolved.parent.type.name === 'wechatImageRow';
+    const rowStart = inRow ? resolved.before() : info.pos;
+    const rowSize = inRow ? resolved.parent.nodeSize : info.image.nodeSize;
+    const children = inRow ? Array.from({ length: resolved.parent.childCount }, (_, i) => resolved.parent.child(i)) : [info.image];
+    children.splice((inRow ? resolved.index() : 0) + (target.side === 'right' ? 1 : 0), 0, ...images);
+    const tr = state.tr;
+    if (moveFrom !== undefined) tr.delete(moveFrom, moveFrom + images[0].nodeSize);
+    tr.replaceWith(tr.mapping.map(rowStart), tr.mapping.map(rowStart + rowSize, -1),
+      state.schema.nodes.wechatImageRow.createChecked(null, children));
+    editor.view.dispatch(closeHistory(tr));
+    flushMarkdownSync();
+    return true;
   }
 
   // Table floating toolbar
@@ -1003,74 +1325,270 @@ window.createDocumentWriter = function ({
   }
 
   // Left block drag-and-drop reordering
-  dragHandle.addEventListener('dragstart', e => {
-    const blockEl = currentBlockDom();
-    const info = blockEl && topBlockPosFromDom(blockEl);
-    if (!info) { e.preventDefault(); return; }
-    closeMenu();
-    draggedBlock = { pos: info.pos, size: info.node.nodeSize };
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/x-wx-block', String(info.pos));
-    blockEl.style.opacity = '0.45';
-    draggedBlock.el = blockEl;
+  root.addEventListener('pointerdown', event => {
+    const button = event.target.closest('button');
+    if (event.button === 0 && (button === plus || button === dragHandle || button === gapInsert)) {
+      gutterPress = { pointerId: event.pointerId, row: gutterBlockEl };
+    }
+  });
+
+  function releaseGutterPress() {
+    const press = gutterPress;
+    if (!press) return;
+    // A native click follows the release and still needs the row that was pressed.
+    requestAnimationFrame(() => {
+      if (gutterPress === press) gutterPress = null;
+    });
+  }
+
+  window.addEventListener('pointerup', event => {
+    if (gutterPress?.pointerId === event.pointerId) releaseGutterPress();
+  }, true);
+  window.addEventListener('mouseup', event => {
+    if (event.button === 0) releaseGutterPress();
+  }, true);
+  window.addEventListener('pointercancel', event => {
+    if (gutterPress?.pointerId === event.pointerId) gutterPress = null;
+  }, true);
+  window.addEventListener('blur', () => { gutterPress = null; });
+
+  function clickedGutterBlock(event) {
+    const row = event.detail > 0 ? gutterPress?.row : null;
+    gutterPress = null;
+    return row;
+  }
+
+  dragHandle.onclick = event => {
+    if (event.detail > 0 && suppressDragClick) {
+      suppressDragClick = false;
+      return;
+    }
+    const row = clickedGutterBlock(event);
+    if (!menu.hidden) { closeMenu(); return; }
+    openMenu(false, '', row);
+    const target = menuTarget;
+    menu.replaceChildren(node('div', 'doc-menu-group', '当前段落 · 按住六点可拖拽'));
+    for (const [label, action] of [['上移', () => moveCurrentBlock('up')], ['下移', () => moveCurrentBlock('down')], ['复制', duplicateCurrentBlock]]) {
+      const button = node('button', 'doc-menu-row', label);
+      button.type = 'button';
+      button.setAttribute('role', 'menuitem');
+      button.onclick = () => {
+        closeMenu();
+        if (!target) return;
+        editor.commands.setNodeSelection(target.pos);
+        action();
+      };
+      menu.append(button);
+    }
+    const anchor = dragHandle.getBoundingClientRect();
+    menu.style.top = Math.max(8, Math.min(anchor.bottom + 4, innerHeight - menu.offsetHeight - 8)) + 'px';
+  };
+
+  function insertBlockAt(pos, block = editor.schema.nodes.paragraph.create()) {
+    gapInsert.hidden = true;
+    hoverBlockEl = null;
+    hoverListItemEl = null;
+    const tr = editor.state.tr.insert(pos, block);
+    tr.setSelection(block.isTextblock ? TextSelection.create(tr.doc, pos + 1) : NodeSelection.create(tr.doc, pos));
+    editor.view.dispatch(tr.scrollIntoView());
+    editor.commands.focus();
+    flushMarkdownSync();
+  }
+
+  gapInsert.onclick = () => {
+    gutterPress = null;
+    if (!menu.hidden) { closeMenu(); return; }
+    const pos = gapInsertPos;
+    if (pos === null) return;
+    menu.replaceChildren(node('div', 'doc-menu-group', '在两段之间插入'));
+    for (const [label, type, attrs] of [
+      ['插入空行', 'paragraph'],
+      ['一级标题', 'heading', {level:1}],
+      ['二级标题', 'heading', {level:2}],
+      ['三级标题', 'heading', {level:3}],
+      ['引用块', 'blockquote'],
+      ['分隔线', 'horizontalRule']
+    ]) {
+      const button = node('button', 'doc-menu-card', label);
+      button.type = 'button';
+      button.setAttribute('role', 'menuitem');
+      button.onclick = () => {
+        closeMenu();
+        const block = editor.schema.nodes[type].createAndFill(attrs);
+        if (block) insertBlockAt(pos, block);
+      };
+      menu.append(button);
+    }
+    const anchor = gapInsert.getBoundingClientRect();
+    menu.hidden = false;
+    menuScrollTop = pageScroll.scrollTop;
+    menu.style.left = Math.max(8, Math.min(anchor.left, innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(anchor.bottom + 4, innerHeight - menu.offsetHeight - 8)) + 'px';
+  };
+
+  dragHandle.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || draggedBlock) return;
+    suppressDragClick = false;
+    const element = gutterBlockEl;
+    const block = element && topBlockPosFromDom(element);
+    if (!block) return;
+    draggedBlock = {
+      pointerId: event.pointerId, pos: block.pos,
+      startX: event.clientX, startY: event.clientY, active: false
+    };
+    // Pointer capture requires an active browser pointer.
+    if (event.isTrusted) dragHandle.setPointerCapture(event.pointerId);
   });
 
   function resetBlockDrag() {
-    if (draggedBlock?.el) draggedBlock.el.style.opacity = '';
+    const drag = draggedBlock;
+    root.classList.remove('wx-block-dragging');
     draggedBlock = null;
     dropTarget = null;
     dropLine.hidden = true;
+    imageDropLine.hidden = true;
+    if (dragScrollFrame) cancelAnimationFrame(dragScrollFrame);
+    dragScrollFrame = 0;
+    if (drag && dragHandle.hasPointerCapture(drag.pointerId)) dragHandle.releasePointerCapture(drag.pointerId);
   }
 
-  dragHandle.addEventListener('dragend', resetBlockDrag);
+  function blockDropSlot(clientY) {
+    let previous;
+    for (const element of editor.view.dom.children) {
+      const rect = element.getBoundingClientRect();
+      if (!rect.height) continue;
+      if (clientY < (rect.top + rect.bottom) / 2) {
+        const block = topBlockPosFromDom(element);
+        if (block) return { pos: block.pos, y: previous ? (previous.rect.bottom + rect.top) / 2 : rect.top };
+      }
+      previous = { element, rect };
+    }
+    if (!previous) return null;
+    const block = topBlockPosFromDom(previous.element);
+    return block && { pos: block.pos + block.node.nodeSize, y: previous.rect.bottom };
+  }
 
-  host.addEventListener('dragover', e => {
-    if (!draggedBlock) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    const pm = host.querySelector('.ProseMirror');
-    if (!pm) return;
-    let targetEl = e.target;
-    while (targetEl && targetEl.parentElement !== pm) targetEl = targetEl.parentElement;
-    if (!targetEl || targetEl.parentElement !== pm) return;
-    const info = topBlockPosFromDom(targetEl);
-    if (!info) return;
-    const rect = targetEl.getBoundingClientRect();
-    const rootRect = root.getBoundingClientRect();
-    const side = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-    dropTarget = { pos: info.pos, size: info.node.nodeSize, side };
-    const lineTop = ((side === 'before' ? rect.top : rect.bottom) - rootRect.top) / sheetZoom() + root.scrollTop - 1;
-    dropLine.style.top = lineTop + 'px';
-    dropLine.hidden = false;
-  });
+  function dropViewport(clientX, clientY) {
+    const rect = pageScroll.getBoundingClientRect();
+    return clientX >= rect.left && clientX < rect.right && clientY >= rect.top && clientY < rect.bottom ? rect : null;
+  }
 
-  host.addEventListener('drop', e => {
-    if (!draggedBlock) return;
-    e.preventDefault();
-    const fromBlock = draggedBlock;
+  function imageDropAt(clientX, clientY, exclude) {
+    const viewport = dropViewport(clientX, clientY);
+    if (!viewport) return null;
+    let target = null;
+    for (const element of editor.view.dom.querySelectorAll(':scope > .wx-image-node, :scope > .wx-image-row > .wx-image-node')) {
+      if (element === exclude) continue;
+      const rect = element.getBoundingClientRect();
+      if (clientY < rect.top + 5 || clientY > rect.bottom - 5) continue;
+      const side = clientX < (rect.left + rect.right) / 2 ? 'left' : 'right';
+      const x = rect[side];
+      const distance = Math.abs(clientX - x);
+      if (distance > Math.min(48, rect.width / 4) || (target && distance >= target.distance)) continue;
+      const top = Math.max(rect.top, viewport.top);
+      target = { element, side, x, top, height: Math.min(rect.bottom, viewport.bottom) - top, distance };
+    }
+    return target;
+  }
+
+  function showImageDrop(target) {
+    imageDropLine.hidden = !target;
+    if (target) Object.assign(imageDropLine.style, {
+      left: (target.x - 2) + 'px', top: target.top + 'px', height: target.height + 'px'
+    });
+  }
+
+  function showBlockDrop(clientX, clientY) {
+    const from = draggedBlock?.pos;
+    const moving = from === undefined ? null : editor.state.doc.nodeAt(from);
+    const beside = moving?.type.name === 'wechatImage' && imageDropAt(clientX, clientY, editor.view.nodeDOM(from));
+    showImageDrop(beside);
+    if (beside) {
+      dropLine.hidden = true;
+      dropTarget = beside;
+      return;
+    }
+    const slot = dropViewport(clientX, clientY) && blockDropSlot(clientY);
+    dropTarget = slot?.pos ?? null;
+    dropLine.hidden = !slot;
+    if (slot) dropLine.style.top = ((slot.y - root.getBoundingClientRect().top) / sheetZoom() + root.scrollTop - 1) + 'px';
+  }
+
+  function scrollBlockDrag() {
+    dragScrollFrame = 0;
+    if (!draggedBlock?.active) return;
+    const { x, y } = draggedBlock;
+    const viewport = dropViewport(x, y);
+    if (!viewport) return;
+    const edge = 36;
+    const delta = Math.max(0, y - viewport.bottom + edge) - Math.max(0, viewport.top + edge - y);
+    if (!delta) return;
+    const before = pageScroll.scrollTop;
+    pageScroll.scrollTop += delta / 3;
+    if (pageScroll.scrollTop !== before) {
+      showBlockDrop(x, y);
+      dragScrollFrame = requestAnimationFrame(scrollBlockDrag);
+    }
+  }
+
+  window.addEventListener('pointermove', event => {
+    const drag = draggedBlock;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag.active) {
+      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) return;
+      drag.active = true;
+      suppressDragClick = true;
+      closeMenu();
+      gapInsert.hidden = true;
+      root.classList.add('wx-block-dragging');
+    }
+    event.preventDefault();
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    showBlockDrop(drag.x, drag.y);
+    if (!dragScrollFrame) dragScrollFrame = requestAnimationFrame(scrollBlockDrag);
+  }, { capture: true, passive: false });
+
+  function finishBlockDrag(clientX, clientY) {
+    const drag = draggedBlock;
+    if (!drag) return;
+    if (drag.active) showBlockDrop(clientX, clientY);
     const target = dropTarget;
     resetBlockDrag();
-    if (!target) return;
-    const insertPos = target.side === 'before' ? target.pos : target.pos + target.size;
-    if (insertPos >= fromBlock.pos && insertPos <= fromBlock.pos + fromBlock.size) return;
-    const { state } = editor;
-    const movingNode = state.doc.nodeAt(fromBlock.pos);
-    if (!movingNode) return;
-    const tr = state.tr;
-    tr.delete(fromBlock.pos, fromBlock.pos + movingNode.nodeSize);
-    const mapped = tr.mapping.map(insertPos);
-    tr.insert(mapped, movingNode);
-    editor.view.dispatch(tr.scrollIntoView());
-    editor.commands.focus();
-  });
+    if (!drag.active || target === null) return;
+    if (typeof target === 'number') moveBlockTo(drag.pos, target);
+    else {
+      const image = editor.state.doc.nodeAt(drag.pos);
+      if (image?.type.name === 'wechatImage') joinImageRow(target, [image], drag.pos);
+    }
+  }
 
-  plus.onclick = () => {
-    if (menu.hidden) openMenu(false);
+  window.addEventListener('pointerup', event => {
+    if (draggedBlock?.pointerId === event.pointerId) finishBlockDrag(event.clientX, event.clientY);
+  }, true);
+  // WebKit may also deliver the mouse release through its compatibility event.
+  window.addEventListener('mouseup', event => {
+    if (event.button === 0) finishBlockDrag(event.clientX, event.clientY);
+  }, true);
+
+  for (const eventName of ['pointercancel', 'lostpointercapture']) {
+    dragHandle.addEventListener(eventName, event => {
+      if (draggedBlock?.pointerId === event.pointerId) resetBlockDrag();
+    });
+  }
+  window.addEventListener('blur', resetBlockDrag);
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && draggedBlock) resetBlockDrag();
+  }, true);
+
+  plus.onclick = event => {
+    const row = clickedGutterBlock(event);
+    if (menu.hidden) openMenu(false, '', row);
     else closeMenu();
   };
 
   document.addEventListener('mousedown', e => {
-    if (menu.contains(e.target) || gutter.contains(e.target)) return;
+    if (menu.contains(e.target) || gutter.contains(e.target) || gapInsert.contains(e.target)) return;
     if (!menu.hidden) closeMenu();
   });
 
@@ -1120,23 +1638,50 @@ window.createDocumentWriter = function ({
 
   pageScroll.addEventListener('pointermove', e => {
     if (e.pointerType !== 'mouse' || !menu.hidden || e.buttons || draggedBlock || isCanvasHidden()) return;
-    if (gutter.contains(e.target)) return;
-    const pm = host.querySelector('.ProseMirror');
-    if (!pm) return;
-    const pmRect = pm.getBoundingClientRect();
-    if (e.clientY < pmRect.top - 24 || e.clientY > pmRect.bottom + 24) return;
-    if (e.clientX < pmRect.left - 160 || e.clientX > pmRect.right + 60) return;
-    let el = null;
-    if (pm.contains(e.target)) {
-      let cur = e.target;
-      while (cur && cur.parentElement !== pm) cur = cur.parentElement;
-      if (cur && cur.parentElement === pm) el = cur;
-    }
-    if (!el) el = findBlockByClientY(pm, e.clientY);
-    if (el && el !== hoverBlockEl) {
-      hoverBlockEl = el;
-      positionGutter();
-    }
+    if (gutter.contains(e.target) || gapInsert.contains(e.target)) return;
+    lastPointerTarget = e.target;
+    lastPointerX = e.clientX;
+    lastPointerY = e.clientY;
+    if (pointerRaf) return;
+    pointerRaf = requestAnimationFrame(() => {
+      pointerRaf = 0;
+      if (!menu.hidden || gutterPress || draggedBlock || isCanvasHidden()) return;
+      const pm = host.querySelector('.ProseMirror');
+      if (!pm) return;
+      const pmRect = pm.getBoundingClientRect();
+      if (lastPointerY < pmRect.top - 24 || lastPointerY > pmRect.bottom + 24) return;
+      if (lastPointerX < pmRect.left - 160 || lastPointerX > pmRect.right + 60) return;
+      const children = [...pm.children];
+      for (let i = 0; i < children.length - 1; i++) {
+        const before = children[i].getBoundingClientRect();
+        const after = children[i + 1].getBoundingClientRect();
+        if (after.top - before.bottom >= 8 && lastPointerY > before.bottom && lastPointerY < after.top) {
+          const info = topBlockPosFromDom(children[i]);
+          if (!info) break;
+          gapInsertPos = info.pos + info.node.nodeSize;
+          gapInsert.style.left = getComputedStyle(gutter).left;
+          gapInsert.style.top = ((before.bottom + after.top) / 2 - root.getBoundingClientRect().top) / sheetZoom() - 13 + 'px';
+          gapInsert.hidden = false;
+          gutter.hidden = true;
+          return;
+        }
+      }
+      gapInsert.hidden = true;
+      let el = null;
+      let li = null;
+      if (lastPointerTarget && pm.contains(lastPointerTarget)) {
+        li = lastPointerTarget.closest?.('li') || null;
+        let cur = lastPointerTarget;
+        while (cur && cur.parentElement !== pm) cur = cur.parentElement;
+        if (cur && cur.parentElement === pm) el = cur;
+      }
+      if (!el) el = findBlockByClientY(pm, lastPointerY);
+      if (el && (gutter.hidden || el !== hoverBlockEl || li !== hoverListItemEl)) {
+        hoverBlockEl = el;
+        hoverListItemEl = li;
+        positionGutter();
+      }
+    });
   }, { passive: true });
 
   // External image file drag-and-drop highlight on pageScroll.
@@ -1152,16 +1697,41 @@ window.createDocumentWriter = function ({
     if (!onUploadImages || !hasExternalFiles(e)) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    const files = Array.from(e.dataTransfer?.items || []).filter(item => item.kind === 'file');
+    const target = (!files.length || files.some(file => !file.type || file.type.startsWith('image/')))
+      && imageDropAt(e.clientX, e.clientY);
+    showImageDrop(target);
+    root.classList.toggle('drop-active', !target);
   });
   pageScroll.addEventListener('dragleave', e => {
     if (!onUploadImages || !hasExternalFiles(e)) return;
     dragDepth = Math.max(0, dragDepth - 1);
-    if (!dragDepth) root.classList.remove('drop-active');
+    if (!dragDepth) {
+      showImageDrop(null);
+      root.classList.remove('drop-active');
+    }
   });
   pageScroll.addEventListener('drop', e => {
     if (!onUploadImages || !hasExternalFiles(e)) return;
     dragDepth = 0;
+    showImageDrop(null);
     root.classList.remove('drop-active');
+    const beside = imageDropAt(e.clientX, e.clientY);
+    const initial = beside && imageAt(beside.element);
+    if (initial) {
+      const images = clipboardImages(e.dataTransfer);
+      if (images.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        const dropDocument = loadedDocument;
+        onUploadImages(images, names => {
+          const current = imageAt(beside.element);
+          if (dropDocument !== loadedDocument || current?.image.attrs.src !== initial.image.attrs.src) return false;
+          return joinImageRow(beside, names.map(src => editor.state.schema.nodes.wechatImage.create({ src })));
+        });
+        return;
+      }
+    }
     if (!host.contains(e.target)) {
       const images = clipboardImages(e.dataTransfer);
       if (images.length) {
@@ -1169,7 +1739,7 @@ window.createDocumentWriter = function ({
         onUploadImages(images);
       }
     }
-  });
+  }, true);
 
   // Floating selection quick-bar & Pages-style selection inspector (populated in editor.js, positioned here).
   document.addEventListener('mousedown', e => {
@@ -1217,7 +1787,8 @@ window.createDocumentWriter = function ({
     if (docked && !floatingTarget) return;
     if (!docked && quickBar) quickBar.hidden = true;
     const { empty, from, to } = editor.state.selection;
-    if (empty || editor.state.selection instanceof NodeSelection || !menu.hidden || hiddenNow || painterMarks || isPointerDownInHost || editor.isActive('codeBlock')) {
+    const inComponentField = Boolean(document.activeElement?.closest?.('.wx-component-node, .wx-image-node'));
+    if (empty || inComponentField || editor.state.selection instanceof NodeSelection || !menu.hidden || hiddenNow || painterMarks || isPointerDownInHost || editor.isActive('codeBlock')) {
       if (floatingTarget) floatingTarget.hidden = true;
       return;
     }
@@ -1244,12 +1815,21 @@ window.createDocumentWriter = function ({
   }
 
   function load({ restoreSelection = false, resetHistory = false } = {}) {
+    loadedDocument++;
+    resetBlockDrag();
+    activeCaption = null;
+    colorSelection = null;
+    if (mdSyncTimer) { clearTimeout(mdSyncTimer); mdSyncTimer = null; }
     syncing = true;
     try {
       const docJson = markdownToTiptap(source.value || '');
       if (resetHistory) {
         const { schema, plugins } = editor.state;
-        editor.view.updateState(EditorState.create({ schema, plugins, doc: schema.nodeFromJSON(docJson) }));
+        // Document switches must discard open component forms and their previous article's asset URLs.
+        editor.view.setProps({
+          state: EditorState.create({ schema, plugins, doc: schema.nodeFromJSON(docJson) }),
+          nodeViews: editor.extensionManager.nodeViews
+        });
         lastNonEmptyRange = null;
         closeMenu();
         if (painterMarks) stopFormatPainter();
@@ -1278,11 +1858,17 @@ window.createDocumentWriter = function ({
   function history(direction) {
     if (direction === 'redo') editor.commands.redo();
     else editor.commands.undo();
+    flushMarkdownSync();
     emitSelectionState();
     emitOutline();
   }
 
-  function selectSource() {
+  function selectSource({ pendingOnly = false } = {}) {
+    if (pendingOnly) {
+      if (mdSyncTimer) flushMarkdownSync();
+      return;
+    }
+    if (mdSyncTimer) { clearTimeout(mdSyncTimer); mdSyncTimer = null; }
     const md = tiptapToMarkdown(editor.getJSON());
     if (source.value !== md) source.value = md;
   }
@@ -1356,6 +1942,90 @@ window.createDocumentWriter = function ({
     editor.view.dispatch(tr);
   }
 
+  function currentTopBlockInfo() {
+    const { state } = editor;
+    const { $from } = state.selection;
+    if ($from.depth >= 1) {
+      const pos = $from.before(1);
+      const node = state.doc.nodeAt(pos);
+      if (node) return { pos, node };
+    }
+    if (state.selection instanceof NodeSelection) {
+      return { pos: state.selection.from, node: state.selection.node };
+    }
+    return null;
+  }
+
+  function moveCurrentBlock(direction) {
+    const info = currentTopBlockInfo();
+    if (!info) return false;
+    const { state } = editor;
+    const doc = state.doc;
+    const blocks = [];
+    let offset = 0;
+    for (let i = 0; i < doc.childCount; i++) {
+      const child = doc.child(i);
+      blocks.push({ pos: offset, size: child.nodeSize, node: child });
+      offset += child.nodeSize;
+    }
+    const idx = blocks.findIndex(b => b.pos === info.pos);
+    if (idx < 0) return false;
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= blocks.length) return false;
+    const insertPos = direction === 'up' ? blocks[targetIdx].pos : blocks[targetIdx].pos + blocks[targetIdx].size;
+    return moveBlockTo(info.pos, insertPos);
+  }
+
+  function moveBlockTo(from, insertPos) {
+    const { state } = editor;
+    const block = state.doc.nodeAt(from);
+    if (!block || (insertPos >= from && insertPos <= from + block.nodeSize)) return false;
+    const tr = state.tr.delete(from, from + block.nodeSize);
+    const mapped = tr.mapping.map(insertPos);
+    tr.insert(mapped, block);
+    tr.setSelection(block.isTextblock
+      ? TextSelection.near(tr.doc.resolve(mapped + 1))
+      : NodeSelection.create(tr.doc, mapped));
+    editor.view.dispatch(tr.scrollIntoView());
+    editor.commands.focus();
+    flushMarkdownSync();
+    return true;
+  }
+
+  function duplicateCurrentBlock() {
+    const info = currentTopBlockInfo();
+    if (!info) return false;
+    const insertPos = info.pos + info.node.nodeSize;
+    const tr = editor.state.tr.insert(insertPos, info.node.copy(info.node.content));
+    editor.view.dispatch(tr.scrollIntoView());
+    editor.commands.focus();
+    flushMarkdownSync();
+    return true;
+  }
+
+  function deleteCurrentBlock() {
+    const info = currentTopBlockInfo();
+    if (!info) return false;
+    return deleteBlockAt(info.pos, info.node.nodeSize);
+  }
+
+  function deleteBlockAt(pos, size) {
+    const tr = editor.state.tr.delete(pos, pos + size);
+    editor.view.dispatch(tr.scrollIntoView());
+    editor.commands.focus();
+    flushMarkdownSync();
+    return true;
+  }
+
+  function copyFormat() {
+    painterMarks = capturePainterMarks();
+    return true;
+  }
+
+  function pasteFormat() {
+    return applyFormatPainter();
+  }
+
   applyThemeStyles();
 
   return {
@@ -1367,11 +2037,17 @@ window.createDocumentWriter = function ({
     applyParagraphStyle,
     updateParagraphRule,
     applyColor,
+    beginColorPicking,
     applyCustomPreset,
     updateSelectionTools,
     positionGutter,
     startFormatPainter,
     stopFormatPainter,
+    copyFormat,
+    pasteFormat,
+    moveCurrentBlock,
+    duplicateCurrentBlock,
+    deleteCurrentBlock,
     setSearch,
     findNext,
     replaceCurrent,

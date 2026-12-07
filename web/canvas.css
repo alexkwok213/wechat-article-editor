@@ -1,0 +1,243 @@
+/* Dedicated embedded WYSIWYG canvas styles for the native macOS SwiftUI shell */
+:root {
+  --pages-amber: #ed8a0d;
+  --pages-amber-soft: rgba(237, 138, 13, 0.14);
+  --sheet-zoom: 1;
+}
+
+html,
+body.native-embedded-canvas {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: #ffffff !important;
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+
+body.native-embedded-canvas #page-scroll {
+  position: fixed;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 0 72px 0;
+  background: #ffffff !important;
+  box-sizing: border-box;
+}
+
+body.native-embedded-canvas .writing-sheet {
+  width: 100% !important;
+  max-width: none !important;
+  min-height: calc(100% - 12px);
+  margin: 0 !important;
+  padding: 12px clamp(18px, 5vw, 48px) 48px 64px !important;
+  background: #ffffff !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  transform: none !important;
+  zoom: var(--sheet-zoom);
+  box-sizing: border-box;
+}
+
+body.native-embedded-canvas #doc-canvas {
+  position: relative;
+  padding: 0 0 60px 0 !important;
+  min-height: 460px;
+}
+
+body.native-embedded-canvas #doc-blocks .ProseMirror {
+  outline: none;
+  min-height: 420px;
+  overflow-wrap: anywhere;
+}
+
+body.native-embedded-canvas:has(> #doc-insertion-caret:not([hidden])) #doc-blocks .ProseMirror {
+  caret-color: transparent;
+}
+
+#doc-insertion-caret {
+  position: fixed;
+  z-index: 24;
+  width: 2px;
+  border-radius: 1px;
+  background: #236dd1;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #doc-insertion-caret { animation: insertion-caret-blink 1.1s step-end infinite; }
+}
+
+@keyframes insertion-caret-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+/* Crisp pointer cursors on all interactive controls */
+body.native-embedded-canvas button,
+body.native-embedded-canvas select,
+body.native-embedded-canvas .wx-node-btn,
+body.native-embedded-canvas .wx-style-select {
+  cursor: pointer !important;
+}
+
+body.native-embedded-canvas #doc-drag {
+  cursor: grab !important;
+}
+
+body.native-embedded-canvas #doc-drag:active {
+  cursor: grabbing !important;
+}
+
+/* Apple Pages warm amber accents for gutter, drop indicator, and floating bars */
+body.native-embedded-canvas #doc-gutter {
+  left: -56px !important;
+  z-index: 25;
+}
+
+body.native-embedded-canvas #doc-plus:hover,
+body.native-embedded-canvas #doc-drag:hover {
+  color: var(--pages-amber) !important;
+  background: var(--pages-amber-soft) !important;
+}
+
+body.native-embedded-canvas #doc-drop-line {
+  background: var(--pages-amber) !important;
+  height: 2.5px !important;
+  border-radius: 2px;
+}
+
+/* Keep selection-tools hidden since native right inspector owns formatting; use quick-selection-bar for floating bold/italic/etc. */
+body.native-embedded-canvas #selection-tools {
+  display: none !important;
+}
+
+body.native-embedded-canvas #quick-selection-bar {
+  position: fixed;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+}
+
+body.native-embedded-canvas #quick-selection-bar[hidden] {
+  display: none !important;
+}
+
+body.native-embedded-canvas #quick-selection-bar button {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #1d1d1f;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body.native-embedded-canvas #quick-selection-bar button:hover {
+  background: var(--pages-amber-soft);
+  color: var(--pages-amber);
+}
+
+body.native-embedded-canvas #quick-selection-bar button.is-active {
+  color: var(--pages-amber);
+  background: var(--pages-amber-soft);
+  font-weight: 700;
+}
+
+body.native-embedded-canvas #quick-selection-bar .q-sep {
+  width: 1px;
+  height: 13px;
+  background: rgba(0, 0, 0, 0.1);
+  margin: 0 2px;
+}
+
+/* Component inline editable fields: clean subtle amber focus outline */
+body.native-embedded-canvas .wx-inline-field:focus {
+  outline: 1.5px solid rgba(237, 138, 13, 0.55);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Find bar docked cleanly at top-right */
+body.native-embedded-canvas #find-bar {
+  position: fixed;
+  top: 10px;
+  right: 16px;
+  z-index: 60;
+}
+
+@media (prefers-color-scheme: dark) {
+  body.native-embedded-canvas #quick-selection-bar {
+    background: rgba(42, 42, 46, 0.96);
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+  body.native-embedded-canvas #quick-selection-bar button {
+    color: #f2f2f5;
+  }
+  body.native-embedded-canvas #quick-selection-bar .q-sep {
+    background: rgba(255, 255, 255, 0.15);
+  }
+}
+
+/* Keep manuscript spacing independent of the editing controls. */
+body.native-embedded-canvas .wx-component-node {
+  padding: 4px;
+  margin: 22px -5px;
+}
+body.native-embedded-canvas .wx-component-bar {
+  position: absolute;
+  bottom: calc(100% - 1px);
+  right: 0;
+  z-index: 3;
+  max-width: 100%;
+  margin: 0;
+  padding: 3px;
+  gap: 5px;
+  border-radius: 15px;
+  background: #fff;
+  box-shadow: 0 1px 5px #0002;
+  pointer-events: none;
+}
+body.native-embedded-canvas .wx-component-node:is(:hover, :focus-within, .ProseMirror-selectednode) .wx-component-bar,
+body.native-embedded-canvas .wx-image-node:focus-within .wx-node-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+body.native-embedded-canvas .wx-component-badge {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #665344;
+  background: transparent;
+}
+body.native-embedded-canvas .wx-component-btns { gap: 3px; }
+body.native-embedded-canvas :is(.wx-node-btn, .wx-style-select) {
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: #f1f1f2;
+  color: #343436;
+  box-shadow: none;
+  font: 500 12px/1.4 -apple-system, "PingFang SC", sans-serif;
+  white-space: nowrap;
+}
+body.native-embedded-canvas :is(.wx-node-btn, .wx-style-select):hover { background: #f6e7d5; }
+body.native-embedded-canvas .wx-node-btn.danger:hover { color: #a12d26; background: #fae7e4; }
+body.native-embedded-canvas .tiptap-canvas .ProseMirror-selectednode { outline: 1.5px solid #b16d23; }

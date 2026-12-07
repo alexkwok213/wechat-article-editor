@@ -1,123 +1,105 @@
 import AppKit
-import WebKit
+import SwiftUI
 import UniformTypeIdentifiers
+import WebKit
 
-private final class EditorWebView: WKWebView {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
-private struct Ready: Decodable {
-    let port: Int
-    let token: String
-}
-
-final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+@MainActor
+final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate {
     private var window: NSWindow!
-    private var editor: WKWebView!
+    private let workspace = WorkspaceModel()
     private let store = WKWebsiteDataStore.nonPersistent()
     private var guideWindow: NSWindow?
-    private var process: Process?
-    private var lifetime: FileHandle?
-    private var origin: URL?
-    private var loaded = false
+    private var classicWindow: NSWindow?
+    private var pendingManuscript: URL?
+    private var readyForManuscripts = false
+    private var openingManuscript = false
     private var quitting = false
-    private var checkingEdits = false
     private var showedFailure = false
     private var checkedAccount = false
-    private var titlebarMetrics: NSSize?
     private let updates = AppUpdates()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = store
-        for handlerName in ["accountSetup", "windowDrag", "windowZoom", "exportFile", "themeMode", "pickColor"] {
-            configuration.userContentController.add(self, name: handlerName)
-        }
-        editor = EditorWebView(frame: .zero, configuration: configuration)
-        editor.navigationDelegate = self
-        editor.uiDelegate = self
         let screen = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1420, screen.width * 0.94), height: min(940, screen.height * 0.92)),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window = NSWindow(
+            contentRect: NSRect(
+                x: 0,
+                y: 0,
+                width: min(1440, screen.width * 0.94),
+                height: min(940, screen.height * 0.92)
+            ),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
         window.title = "公众号编辑器"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.minSize = NSSize(width: 720, height: 480)
-        window.contentView = editor
+        let toolbar = NSToolbar(identifier: "WechatEditorUnifiedBar")
+        toolbar.showsBaselineSeparator = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
+        window.minSize = NSSize(width: 980, height: 640)
+        let hosting = EditorHostingView(rootView: NativeEditorView(model: workspace))
+        hosting.safeAreaRegions = []
+        window.contentView = hosting
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
         window.setFrameAutosaveName("WechatEditorMainWindow")
+
+        workspace.onServiceReady = { [weak self] in
+            guard let self else { return }
+            self.readyForManuscripts = true
+            let hasRequestedFile = self.pendingManuscript != nil
+            self.openPendingManuscript()
+            if !self.checkedAccount {
+                self.checkedAccount = true
+                if !hasRequestedFile && !AccountSetup.hasConfiguration {
+                    self.accountSetup()
+                }
+            }
+        }
+        workspace.onServiceError = { [weak self] message in
+            self?.showFailure(message)
+        }
+        workspace.onExportTextFile = { [weak self] filename, content in
+            self?.exportTextFile(filename: filename, content: content)
+        }
+
         NSApp.mainMenu = makeMenus()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         updates.start(in: window)
 
-        do { try startService() }
-        catch { showFailure("请检查应用是否完整，再重新打开。") }
-    }
-
-    private func startService() throws {
-        guard let directory = Bundle.main.resourceURL else { throw CocoaError(.fileNoSuchFile) }
-        let child = Process(), output = Pipe(), input = Pipe()
-        child.executableURL = directory.appendingPathComponent("runtime/bin/node")
-        child.currentDirectoryURL = directory.appendingPathComponent("editor", isDirectory: true)
-        child.arguments = [directory.appendingPathComponent("editor/desktop/service.mjs").path]
-        let allowed = ["HOME", "TMPDIR", "USER", "LOGNAME", "LANG", "LC_ALL", "WECHAT_EDITOR_ROOT"]
-        var environment = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) }
-        environment["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
-        child.environment = environment
-        child.standardOutput = output
-        child.standardError = FileHandle.nullDevice
-        child.standardInput = input
-        child.terminationHandler = { [weak self] exited in
-            DispatchQueue.main.async {
-                guard let self, self.process === exited, !self.quitting else { return }
-                self.origin = nil
-                self.showFailure("本地服务已停止。请重新打开公众号编辑器。")
-            }
-        }
-        process = child
-        lifetime = input.fileHandleForWriting
-        try child.run()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var data = Data()
-            while data.count < 1024 {
-                let part = output.fileHandleForReading.availableData
-                if part.isEmpty { break }
-                data.append(part)
-                if data.contains(10) { break }
-            }
-            let ready = data.count < 1024 ? try? JSONDecoder().decode(Ready.self, from: data) : nil
-            let issue = data.count < 1024 ? try? JSONDecoder().decode([String:String].self, from: data) : nil
-            DispatchQueue.main.async {
-                guard let self, self.process === child else { return }
-                if issue?["error"] == "workspace" {
-                    self.showFailure("暂时无法打开文稿目录。请检查目录是否可访问；如果 macOS 询问是否允许访问“下载”文件夹，请选择允许，然后重试。")
-                } else { self.connect(ready) }
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
-            guard let self, self.process === child, self.origin == nil, !self.quitting else { return }
-            self.showFailure("本地服务启动超时。请重新打开应用。")
+        Task {
+            await workspace.bootstrap()
         }
     }
 
-    private func connect(_ ready: Ready?) {
-        guard !showedFailure, !quitting else { return }
-        guard process?.isRunning == true, let ready, (1...65535).contains(ready.port),
-              ready.token.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
-              let url = URL(string: "http://127.0.0.1:\(ready.port)/"),
-              let cookie = HTTPCookie(properties: [.name: "wxdesktop", .value: ready.token, .domain: "127.0.0.1", .path: "/",
-                                                   .sameSitePolicy: "Strict", HTTPCookiePropertyKey("HttpOnly"): "TRUE"]) else {
-            showFailure("未能连接随应用启动的本地服务。")
-            return
+    func application(_ application: NSApplication, open urls: [URL]) {
+        pendingManuscript = urls.last
+        openPendingManuscript()
+    }
+
+    func windowDidEndSheet(_ notification: Notification) {
+        Task { openPendingManuscript() }
+    }
+
+    private func openPendingManuscript() {
+        guard readyForManuscripts, !openingManuscript, !quitting, window.attachedSheet == nil,
+              let file = pendingManuscript, let root = workspace.backend.workspaceRoot else { return }
+        openingManuscript = true
+        pendingManuscript = nil
+        Task {
+            await workspace.openSavedManuscript(file, in: root)
+            openingManuscript = false
+            openPendingManuscript()
         }
-        origin = url
-        store.httpCookieStore.setCookie(cookie) { [weak self] in
-            guard let self, self.origin == url, !self.quitting else { return }
-            self.editor.load(URLRequest(url: url))
-        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        updates.checkIfDue()
+        Task { await workspace.refreshExternalChanges() }
     }
 
     private func showFailure(_ message: String) {
@@ -126,113 +108,17 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         let alert = NSAlert()
         alert.messageText = "编辑器服务未就绪"
         alert.informativeText = message
-        if loaded {
-            alert.addButton(withTitle: "好")
-            alert.beginSheetModal(for: window)
-        } else {
-            alert.addButton(withTitle: "重试")
-            alert.addButton(withTitle: "退出")
-            alert.beginSheetModal(for: window) { result in
-                guard result == .alertFirstButtonReturn else { NSApp.terminate(nil); return }
-                try? self.lifetime?.close()
-                self.process = nil
-                self.showedFailure = false
-                do { try self.startService() }
-                catch { self.showFailure("请检查应用是否完整，再重试。") }
+        alert.addButton(withTitle: "重试")
+        alert.addButton(withTitle: "退出")
+        alert.beginSheetModal(for: window) { [weak self] result in
+            guard let self else { return }
+            guard result == .alertFirstButtonReturn else {
+                NSApp.terminate(nil)
+                return
             }
-        }
-    }
-
-    private func isLocal(_ url: URL) -> Bool {
-        guard let origin, process?.isRunning == true else { return false }
-        return url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port && url.user == nil && url.password == nil
-    }
-
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let url = action.request.url else { decisionHandler(.cancel); return }
-        let isGuide = ["/ai-guide", "/desktop-guide"].contains(url.path)
-        if isLocal(url), action.targetFrame?.isMainFrame == true,
-           (webView === editor && url.path == "/" || webView !== editor && isGuide) {
-            decisionHandler(.allow)
-            return
-        }
-        decisionHandler(.cancel)
-        guard action.navigationType == .linkActivated, action.sourceFrame.isMainFrame else { return }
-        if isLocal(url), isGuide { openGuide(url.path) }
-        else if url.scheme == "https", url.user == nil, url.password == nil { NSWorkspace.shared.open(url) }
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard webView === editor, let url = webView.url, isLocal(url) else { return }
-        loaded = true
-        titlebarMetrics = nil
-        syncTitlebarMetrics()
-        if !checkedAccount {
-            checkedAccount = true
-            if !AccountSetup.hasConfiguration { accountSetup() }
-        }
-    }
-
-    // The web toolbar shares the titlebar with AppKit's standard window buttons.
-    private func syncTitlebarMetrics() {
-        guard loaded, let close = window.standardWindowButton(.closeButton),
-              let zoom = window.standardWindowButton(.zoomButton) else { return }
-        let closeFrame = editor.convert(close.bounds, from: close)
-        let centerY = editor.isFlipped ? closeFrame.midY - editor.bounds.minY : editor.bounds.maxY - closeFrame.midY
-        let trailing = editor.convert(zoom.bounds, from: zoom).maxX
-        let fullScreen = window.styleMask.contains(.fullScreen)
-        let metrics = NSSize(width: fullScreen ? 12 : (trailing + 10).rounded(),
-                             height: fullScreen ? 36 : max(26, min(64, (centerY * 2).rounded())))
-        guard metrics != titlebarMetrics else { return }
-        titlebarMetrics = metrics
-        editor.evaluateJavaScript("""
-            document.documentElement.style.setProperty('--native-leading-inset', '\(Int(metrics.width))px');
-            document.documentElement.style.setProperty('--native-row-height', '\(Int(metrics.height))px');
-            """, completionHandler: nil)
-    }
-
-    func windowDidResize(_ notification: Notification) { syncTitlebarMetrics() }
-    func windowDidEnterFullScreen(_ notification: Notification) { syncTitlebarMetrics() }
-    func windowDidExitFullScreen(_ notification: Notification) { syncTitlebarMetrics() }
-
-    func applicationDidBecomeActive(_ notification: Notification) { updates.checkIfDue() }
-
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.webView === editor, message.frameInfo.isMainFrame,
-              let url = message.frameInfo.request.url, isLocal(url), url.path == "/",
-              message.frameInfo.securityOrigin.protocol == origin?.scheme, message.frameInfo.securityOrigin.host == origin?.host,
-              message.frameInfo.securityOrigin.port == origin?.port else { return }
-        switch message.name {
-        case "accountSetup":
-            accountSetup()
-        case "windowDrag":
-            if let event = NSApp.currentEvent { window.performDrag(with: event) }
-        case "windowZoom":
-            window.performZoom(nil)
-        case "themeMode":
-            if let body = message.body as? [String: Any], let isDark = body["dark"] as? Bool {
-                window.appearance = body["system"] as? Bool == true ? nil : NSAppearance(named: isDark ? .darkAqua : .aqua)
-                guideWindow?.appearance = window.appearance
-            }
-        case "exportFile":
-            if let body = message.body as? [String: Any],
-               let filename = body["filename"] as? String,
-               let content = body["content"] as? String {
-                exportTextFile(filename: filename, content: content)
-            }
-        case "pickColor":
-            let sampler = NSColorSampler()
-            sampler.show { [weak self] selectedColor in
-                guard let self, let color = selectedColor?.usingColorSpace(.sRGB) else { return }
-                let r = Int(round(color.redComponent * 255))
-                let g = Int(round(color.greenComponent * 255))
-                let b = Int(round(color.blueComponent * 255))
-                let hex = String(format: "#%02x%02x%02x", r, g, b)
-                self.editor.evaluateJavaScript("window.__onNativeColorPicked?.(\"\(hex)\")", completionHandler: nil)
-            }
-        default:
-            break
+            self.workspace.backend.stop()
+            self.showedFailure = false
+            Task { await self.workspace.bootstrap() }
         }
     }
 
@@ -251,6 +137,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             guard result == .OK, let dest = panel.url else { return }
             do {
                 try content.write(to: dest, atomically: true, encoding: .utf8)
+                self?.workspace.showToast("已导出：\(dest.lastPathComponent)")
             } catch {
                 guard let self else { return }
                 let alert = NSAlert()
@@ -262,70 +149,206 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     @objc private func accountFromMenu() {
-        guard loaded else { accountSetup(); return }
-        editor.evaluateJavaScript("Boolean(window.wechatEditorHasPendingOperation?.())") { [weak self] value, error in
-            guard let self, self.window.attachedSheet == nil else { return }
-            if error != nil || value as? Bool == true {
-                let alert = NSAlert()
-                alert.messageText = "请在当前操作结束后再打开账号设置。"
-                alert.beginSheetModal(for: self.window)
-            } else { self.accountSetup() }
-        }
+        accountSetup()
     }
 
     private func accountSetup() {
         guard window.attachedSheet == nil else { return }
         window.makeKeyAndOrderFront(nil)
         AccountSetup.present(parent: window, onSaved: { [weak self] in
-            self?.editor.evaluateJavaScript("window.dispatchEvent(new Event('wechat-account-changed'))", completionHandler: nil)
+            guard let self else { return }
+            self.workspace.showToast("公众号账号配置已更新")
+            Task { await self.workspace.refreshAccount(forceProfile: false) }
         })
     }
 
-    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
-        guard frame.isMainFrame, webView === editor, let url = frame.request.url, isLocal(url) else { completionHandler(nil); return }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        var types: [UTType] = [.jpeg, .png, .gif, .webP]
-        if let heic = UTType("public.heic") { types.append(heic) }
-        if let heif = UTType("public.heif") { types.append(heif) }
-        panel.allowedContentTypes = types
-        panel.beginSheetModal(for: window) { result in completionHandler(result == .OK ? panel.urls : nil) }
+    // MARK: - Native Menu Actions
+
+    @objc private func menuNewArticle() { Task { await workspace.createNewArticle() } }
+    @objc private func menuImportMarkdown() { workspace.pickAndImportMarkdown() }
+    @objc private func menuSave() { Task { await workspace.saveNow(auto: false) } }
+    @objc private func menuSaveCopy() {
+        let id = workspace.currentDoc.id
+        guard !id.isEmpty else { return }
+        let title = workspace.currentDoc.title.isEmpty ? "未命名文章" : workspace.currentDoc.title
+        Task { await workspace.duplicateArticle(id: id, title: title) }
+    }
+    @objc private func menuSaveSnapshot() { workspace.saveSnapshot(silent: false) }
+    @objc private func menuOpenHistory() { workspace.showHistorySheet = true }
+    @objc private func menuRevealArticlesFolder() { workspace.revealArticlesFolderInFinder() }
+    @objc private func menuExportMarkdown() { workspace.exportMarkdownFile() }
+    @objc private func menuExportHTML() { Task { await workspace.exportHTMLFile() } }
+    @objc private func menuFind() { workspace.openFindInterface() }
+    @objc private func menuCopyTitle() { workspace.copyTitle() }
+    @objc private func menuCopyWechatHTML() { Task { await workspace.copyWechatRichHTML() } }
+    @objc private func menuOpenCover() { workspace.showCoverSheet = true }
+    @objc private func menuOpenPreflight() { workspace.showPreflightSheet = true }
+    @objc private func menuOpenPublish() { workspace.showPublishSheet = true }
+    @objc private func menuOpenWechatTools() { workspace.showWechatToolsSheet = true }
+    @objc private func menuInsertLink() { workspace.showHyperlinkSheet = true }
+    @objc private func menuInsertTable() { workspace.insertMarkdownBlock("| 列一 | 列二 |\n| --- | --- |\n| 内容 | 内容 |") }
+    @objc private func menuInsertCodeBlock() { workspace.insertMarkdownBlock("```\n代码示例\n```") }
+    @objc private func menuInsertDivider() { workspace.insertMarkdownBlock("---") }
+    @objc private func menuInsertQuoteCard() { workspace.insertMarkdownBlock(":::quote\n在这里写下核心金句。\n---\n观点出处\n:::") }
+    @objc private func menuInsertNoticeCard() { workspace.insertMarkdownBlock(":::notice\n重点提示\n---\n补充一条关键结论或避坑提醒。\n:::") }
+    @objc private func menuInsertPointCard() { workspace.insertMarkdownBlock(":::card\n要点卡片\n---\n用简洁条目总结本节核心内容。\n:::") }
+    @objc private func menuInsertGallery() { workspace.insertAssetsAsGallery() }
+    @objc private func menuAppendFooter() { workspace.appendFooterTemplate() }
+    @objc private func menuUndo() {
+        if window.firstResponder is NSTextView {
+            NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+        } else {
+            workspace.editor.undo()
+        }
+    }
+    @objc private func menuRedo() {
+        if window.firstResponder is NSTextView {
+            NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
+        } else {
+            workspace.editor.redo()
+        }
+    }
+    @objc private func menuMoveParaUp() { workspace.editor.moveCurrentParagraph(up: true) }
+    @objc private func menuMoveParaDown() { workspace.editor.moveCurrentParagraph(up: false) }
+    @objc private func menuDuplicateBlock() { workspace.editor.duplicateCurrentBlock() }
+    @objc private func menuDeleteBlock() { workspace.editor.deleteCurrentBlock() }
+    @objc private func menuFormatParagraph() { workspace.editor.applyBlockKind(.paragraph) }
+    @objc private func menuFormatH1() { workspace.editor.applyBlockKind(.h1) }
+    @objc private func menuFormatH2() { workspace.editor.applyBlockKind(.h2) }
+    @objc private func menuFormatH3() { workspace.editor.applyBlockKind(.h3) }
+    @objc private func menuFormatQuote() { workspace.editor.applyBlockKind(.quote) }
+    @objc private func menuFormatBullet() { workspace.editor.applyBlockKind(.bulletList) }
+    @objc private func menuFormatOrdered() { workspace.editor.applyBlockKind(.orderedList) }
+    @objc private func menuToggleBold() { workspace.editor.toggleBold() }
+    @objc private func menuToggleItalic() { workspace.editor.toggleItalic() }
+    @objc private func menuToggleUnderline() { workspace.editor.toggleUnderline() }
+    @objc private func menuToggleStrike() { workspace.editor.toggleStrike() }
+    @objc private func menuCopyStyle() { workspace.editor.copyInlineFormatSnapshot(); workspace.showToast("已拷贝当前文字样式") }
+    @objc private func menuPasteStyle() { workspace.editor.pasteCopiedFormat() }
+    @objc private func menuClearFormatting() { workspace.editor.clearFormatting() }
+    @objc private func menuAlignLeft() { workspace.editor.applyAlignment(.left) }
+    @objc private func menuAlignCenter() { workspace.editor.applyAlignment(.center) }
+    @objc private func menuAlignRight() { workspace.editor.applyAlignment(.right) }
+    @objc private func menuAlignJustify() { workspace.editor.applyAlignment(.justified) }
+    @objc private func menuTogglePreview() {
+        let next = workspace.editorMode == 2 ? 0 : 2
+        Task { await workspace.switchEditorMode(to: next) }
+    }
+    @objc private func menuToggleSource() {
+        let next = workspace.editorMode == 1 ? 0 : 1
+        Task { await workspace.switchEditorMode(to: next) }
+    }
+    @objc private func menuInsertImage() { workspace.pickAndUploadImage() }
+    @objc private func menuZoomIn() { workspace.zoomIn() }
+    @objc private func menuZoomOut() { workspace.zoomOut() }
+    @objc private func menuZoomReset() { workspace.zoomReset() }
+    @objc private func menuToggleSidebar() {
+        workspace.focusMode = false
+        workspace.showLeftSidebar.toggle()
+    }
+    @objc private func menuToggleInspector() {
+        workspace.focusMode = false
+        workspace.showRightInspector.toggle()
+    }
+    @objc private func menuToggleFocus() { workspace.toggleFocusMode() }
+
+    @objc private func menuToggleAppearance() {
+        let isCurrentlyDark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let next = NSAppearance(named: isCurrentlyDark ? .aqua : .darkAqua)
+        window.appearance = next
+        guideWindow?.appearance = next
+        classicWindow?.appearance = next
     }
 
-    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-        guard webView === editor, frame.isMainFrame, let url = frame.request.url, isLocal(url),
-              window.attachedSheet == nil else { completionHandler(false); return }
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.addButton(withTitle: "取消")
-        alert.addButton(withTitle: "确定")
-        alert.beginSheetModal(for: window) { result in completionHandler(result == .alertSecondButtonReturn) }
-    }
+    @objc private func userGuide() { openLocalWebPage(path: "/desktop-guide", title: "使用指南", isClassic: false) }
+    @objc private func continueInCodex() { Task { await workspace.continueInCodex() } }
+    @objc private func copyAIHandoff() { Task { await workspace.copyAIHandoff() } }
+    @objc private func copyMCPConfiguration() { workspace.copyMCPConfiguration() }
+    @objc private func aiGuide() { openLocalWebPage(path: "/ai-guide", title: "AI 调用指南", isClassic: false) }
+    @objc private func openClassicWebEditor() { openLocalWebPage(path: "/", title: "公众号编辑器（经典网页版）", isClassic: true) }
 
-    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
-        guard webView === editor, frame.isMainFrame, let url = frame.request.url, isLocal(url),
-              window.attachedSheet == nil else { completionHandler(nil); return }
-        let alert = NSAlert()
-        alert.messageText = prompt
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        input.stringValue = defaultText ?? ""
-        alert.accessoryView = input
-        alert.addButton(withTitle: "确定")
-        alert.addButton(withTitle: "取消")
-        alert.window.initialFirstResponder = input
-        alert.beginSheetModal(for: window) { result in
-            completionHandler(result == .alertFirstButtonReturn ? input.stringValue : nil)
+    private func openLocalWebPage(path: String, title: String, isClassic: Bool) {
+        guard let origin = workspace.backend.baseURL else { return }
+        let token = workspace.backend.desktopToken
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        web.navigationDelegate = self
+
+        let targetWindow: NSWindow
+        if isClassic {
+            if classicWindow == nil {
+                classicWindow = NSWindow(
+                    contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
+                    styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                    backing: .buffered,
+                    defer: false
+                )
+                classicWindow?.isReleasedWhenClosed = false
+                classicWindow?.center()
+            }
+            targetWindow = classicWindow!
+        } else {
+            if guideWindow == nil {
+                guideWindow = NSWindow(
+                    contentRect: NSRect(x: 0, y: 0, width: 780, height: 630),
+                    styleMask: [.titled, .closable, .resizable, .miniaturizable],
+                    backing: .buffered,
+                    defer: false
+                )
+                guideWindow?.isReleasedWhenClosed = false
+                guideWindow?.center()
+            }
+            targetWindow = guideWindow!
+        }
+
+        targetWindow.title = title
+        targetWindow.appearance = window.appearance
+        targetWindow.contentView = web
+        targetWindow.makeKeyAndOrderFront(nil)
+
+        let targetURL: URL
+        if path == "/" {
+            targetURL = origin
+        } else {
+            let base = origin.appendingPathComponent(String(path.dropFirst()))
+            var comps = URLComponents(url: base, resolvingAgainstBaseURL: false)
+            if path == "/ai-guide" {
+                comps?.queryItems = [URLQueryItem(name: "view", value: "reader")]
+            }
+            targetURL = comps?.url ?? base
+        }
+
+        if let cookie = HTTPCookie(properties: [
+            .name: "wxdesktop",
+            .value: token,
+            .domain: "127.0.0.1",
+            .path: "/",
+            .sameSitePolicy: "Strict",
+            HTTPCookiePropertyKey("HttpOnly"): "TRUE"
+        ]) {
+            store.httpCookieStore.setCookie(cookie) {
+                web.load(URLRequest(url: targetURL))
+            }
+        } else {
+            web.load(URLRequest(url: targetURL))
         }
     }
 
-    @objc private func dispatchMenuAction(_ sender: NSMenuItem) {
-        guard loaded, let action = sender.representedObject as? String else { return }
-        window.makeKeyAndOrderFront(nil)
-        editor.evaluateJavaScript("window.wechatEditorMenuAction?.(\"\(action)\")", completionHandler: nil)
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url, let origin = workspace.backend.baseURL else {
+            decisionHandler(.cancel)
+            return
+        }
+        if url.host == origin.host && url.port == origin.port {
+            decisionHandler(.allow)
+            return
+        }
+        decisionHandler(.cancel)
+        if action.navigationType == .linkActivated, url.scheme == "https" {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private func makeMenus() -> NSMenu {
@@ -337,120 +360,192 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
             item.submenu = menu
             return menu
         }
-        func webItem(_ menu: NSMenu, _ title: String, _ actionId: String, key: String = "", mods: NSEvent.ModifierFlags = [.command]) {
-            let item = NSMenuItem(title: title, action: #selector(dispatchMenuAction(_:)), keyEquivalent: key)
-            item.target = self
-            item.representedObject = actionId
-            if !key.isEmpty { item.keyEquivalentModifierMask = mods }
-            menu.addItem(item)
+        func item(_ menu: NSMenu, _ title: String, _ sel: Selector, key: String = "", mods: NSEvent.ModifierFlags = [.command]) {
+            let mi = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+            mi.target = self
+            if !key.isEmpty { mi.keyEquivalentModifierMask = mods }
+            menu.addItem(mi)
         }
+
         let app = submenu("公众号编辑器")
         app.addItem(withTitle: "关于公众号编辑器", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "").target = NSApp
         updates.addMenuItems(to: app)
         app.addItem(.separator())
-        app.addItem(withTitle: "账号与绑定…", action: #selector(accountFromMenu), keyEquivalent: ",").target = self
+        item(app, "账号与绑定…", #selector(accountFromMenu), key: ",")
         app.addItem(.separator())
         app.addItem(withTitle: "退出公众号编辑器", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = submenu("文件")
-        webItem(file, "新建文稿", "new-article", key: "n")
-        webItem(file, "打开文稿库…", "open-library", key: "o")
+        item(file, "新建文稿", #selector(menuNewArticle), key: "n")
+        item(file, "导入 Markdown 推文…", #selector(menuImportMarkdown), key: "o")
         file.addItem(.separator())
-        webItem(file, "保存", "save", key: "s")
-        webItem(file, "另存为副本", "save-copy", key: "s", mods: [.command, .shift])
-        webItem(file, "存为本地历史快照", "save-snapshot", key: "s", mods: [.command, .option])
+        item(file, "保存", #selector(menuSave), key: "s")
+        item(file, "另存为副本", #selector(menuSaveCopy), key: "s", mods: [.command, .shift])
+        item(file, "存为本地历史版本", #selector(menuSaveSnapshot), key: "s", mods: [.command, .option])
+        item(file, "浏览历史记录…", #selector(menuOpenHistory), key: "h", mods: [.command, .shift])
         file.addItem(.separator())
-        webItem(file, "导出 Markdown…", "export-md", key: "e", mods: [.command, .shift])
-        webItem(file, "导出独立 HTML…", "export-html", key: "e", mods: [.command, .shift, .option])
+        item(file, "导出 Markdown…", #selector(menuExportMarkdown), key: "e", mods: [.command, .shift])
+        item(file, "导出独立 HTML…", #selector(menuExportHTML), key: "e", mods: [.command, .shift, .option])
+        file.addItem(.separator())
+        item(file, "打开本机文稿库", #selector(menuRevealArticlesFolder))
 
         let edit = submenu("编辑")
-        for (name, action, key) in [("撤销","undo:","z"), ("重做","redo:","Z"), ("剪切","cut:","x"), ("复制","copy:","c"), ("粘贴","paste:","v"), ("全选","selectAll:","a")] {
+        item(edit, "撤销", #selector(menuUndo), key: "z")
+        item(edit, "重做", #selector(menuRedo), key: "z", mods: [.command, .shift])
+        for (name, action, key) in [
+            ("剪切", "cut:", "x"),
+            ("复制", "copy:", "c"),
+            ("粘贴", "paste:", "v"),
+            ("全选", "selectAll:", "a")
+        ] {
             edit.addItem(withTitle: name, action: Selector(action), keyEquivalent: key)
         }
         edit.addItem(.separator())
-        webItem(edit, "查找…", "find", key: "f")
-        webItem(edit, "查找与替换…", "replace", key: "f", mods: [.command, .option])
+        item(edit, "复制文章标题", #selector(menuCopyTitle))
+        item(edit, "复制微信富文本", #selector(menuCopyWechatHTML), key: "c", mods: [.command, .shift])
+        edit.addItem(.separator())
+        item(edit, "上移当前块", #selector(menuMoveParaUp))
+        item(edit, "下移当前块", #selector(menuMoveParaDown))
+        item(edit, "复制当前块", #selector(menuDuplicateBlock))
+        item(edit, "删除当前块", #selector(menuDeleteBlock))
+        edit.addItem(.separator())
+        item(edit, "查找与替换…", #selector(menuFind), key: "f")
+
+        let insert = submenu("插入")
+        item(insert, "上传并插入图片…", #selector(menuInsertImage), key: "i", mods: [.command, .shift])
+        item(insert, "超链接…", #selector(menuInsertLink), key: "k")
+        insert.addItem(.separator())
+        item(insert, "表格", #selector(menuInsertTable))
+        item(insert, "代码块", #selector(menuInsertCodeBlock))
+        item(insert, "分隔线", #selector(menuInsertDivider))
+        insert.addItem(.separator())
+        item(insert, "金句框", #selector(menuInsertQuoteCard))
+        item(insert, "重点提示", #selector(menuInsertNoticeCard))
+        item(insert, "要点卡片", #selector(menuInsertPointCard))
+        item(insert, "横滑图集（需已上传≥2张图）", #selector(menuInsertGallery))
+        insert.addItem(.separator())
+        item(insert, "追加固定尾注模板", #selector(menuAppendFooter))
+
+        let format = submenu("格式")
+        let styleParent = NSMenuItem(title: "段落样式", action: nil, keyEquivalent: "")
+        let styleMenu = NSMenu(title: "段落样式")
+        item(styleMenu, "正文", #selector(menuFormatParagraph), key: "0", mods: [.command, .option])
+        item(styleMenu, "一级标题", #selector(menuFormatH1), key: "1", mods: [.command, .option])
+        item(styleMenu, "二级标题", #selector(menuFormatH2), key: "2", mods: [.command, .option])
+        item(styleMenu, "三级标题", #selector(menuFormatH3), key: "3", mods: [.command, .option])
+        item(styleMenu, "引用块", #selector(menuFormatQuote), key: "q", mods: [.command, .option])
+        styleMenu.addItem(.separator())
+        item(styleMenu, "项目符号", #selector(menuFormatBullet))
+        item(styleMenu, "分级编号", #selector(menuFormatOrdered))
+        styleParent.submenu = styleMenu
+        format.addItem(styleParent)
+        format.addItem(.separator())
+        item(format, "加粗", #selector(menuToggleBold), key: "b")
+        item(format, "斜体", #selector(menuToggleItalic), key: "i")
+        item(format, "下划线", #selector(menuToggleUnderline), key: "u")
+        item(format, "删除线", #selector(menuToggleStrike))
+        format.addItem(.separator())
+        item(format, "拷贝样式", #selector(menuCopyStyle), key: "c", mods: [.command, .option])
+        item(format, "粘贴样式", #selector(menuPasteStyle), key: "v", mods: [.command, .option])
+        item(format, "清除格式", #selector(menuClearFormatting))
+        format.addItem(.separator())
+        let alignParent = NSMenuItem(title: "文本对齐", action: nil, keyEquivalent: "")
+        let alignMenu = NSMenu(title: "文本对齐")
+        item(alignMenu, "左对齐", #selector(menuAlignLeft))
+        item(alignMenu, "居中对齐", #selector(menuAlignCenter))
+        item(alignMenu, "右对齐", #selector(menuAlignRight))
+        item(alignMenu, "两端对齐", #selector(menuAlignJustify))
+        alignParent.submenu = alignMenu
+        format.addItem(alignParent)
 
         let view = submenu("视图")
-        webItem(view, "放大", "zoom-in", key: "=")
-        webItem(view, "缩小", "zoom-out", key: "-")
-        webItem(view, "实际大小（100%）", "zoom-reset", key: "0")
+        item(view, "切换原生编辑 / 微信预览", #selector(menuTogglePreview), key: "r", mods: [.command, .shift])
+        item(view, "切换 Markdown 源码模式", #selector(menuToggleSource), key: "m", mods: [.command, .shift])
         view.addItem(.separator())
-        webItem(view, "显示或隐藏左侧栏", "toggle-sidebar", key: "l", mods: [.command, .option])
-        webItem(view, "显示或隐藏格式检查器", "toggle-inspector", key: "i", mods: [.command, .option])
-        webItem(view, "专注写作模式", "toggle-focus", key: "\\")
-        webItem(view, "切换深色 / 浅色外观", "toggle-theme", key: "d", mods: [.command, .shift])
+        item(view, "放大", #selector(menuZoomIn), key: "=")
+        item(view, "缩小", #selector(menuZoomOut), key: "-")
+        item(view, "实际大小（100%）", #selector(menuZoomReset), key: "0")
+        view.addItem(.separator())
+        item(view, "显示或隐藏左侧栏", #selector(menuToggleSidebar), key: "l", mods: [.command, .option])
+        item(view, "显示或隐藏格式检查器", #selector(menuToggleInspector), key: "i", mods: [.command, .option])
+        item(view, "专注写作模式", #selector(menuToggleFocus), key: "\\")
+        item(view, "切换深色 / 浅色外观", #selector(menuToggleAppearance), key: "d", mods: [.command, .shift])
 
         let account = submenu("公众号")
-        account.addItem(withTitle: "账号与绑定…", action: #selector(accountFromMenu), keyEquivalent: "").target = self
+        item(account, "账号与绑定…", #selector(accountFromMenu))
         account.addItem(.separator())
-        webItem(account, "编辑文章封面…", "edit-cover")
-        webItem(account, "推文排版体检…", "open-preflight", key: "k", mods: [.command, .shift])
-        webItem(account, "发表与同步草稿…", "open-publish", key: "p", mods: [.command, .shift])
+        item(account, "编辑文章封面…", #selector(menuOpenCover))
+        item(account, "推文排版体检…", #selector(menuOpenPreflight), key: "k", mods: [.command, .shift])
+        item(account, "上传", #selector(menuOpenPublish), key: "p", mods: [.command, .shift])
+        account.addItem(.separator())
+        item(account, "微信后台组件说明…", #selector(menuOpenWechatTools))
+
+        let ai = submenu("AI")
+        if WorkspaceModel.codexApplication != nil {
+            item(ai, "在 Codex 中继续", #selector(continueInCodex))
+        }
+        item(ai, "复制当前文稿给 AI", #selector(copyAIHandoff), key: "a", mods: [.command, .shift])
+        item(ai, "复制 MCP 连接配置", #selector(copyMCPConfiguration))
+        ai.addItem(.separator())
+        item(ai, "AI 调用指南", #selector(aiGuide))
 
         let windows = submenu("窗口")
         windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windows.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windows.addItem(.separator())
+        item(windows, "打开经典网页版窗口…", #selector(openClassicWebEditor))
+
         let help = submenu("帮助")
-        help.addItem(withTitle: "使用指南", action: #selector(userGuide), keyEquivalent: "").target = self
-        help.addItem(withTitle: "AI 调用指南", action: #selector(aiGuide), keyEquivalent: "").target = self
+        item(help, "使用指南", #selector(userGuide))
+        item(help, "AI 调用指南", #selector(aiGuide))
         return bar
     }
 
-    @objc private func userGuide() { openGuide("/desktop-guide") }
-    @objc private func aiGuide() { openGuide("/ai-guide") }
-    private func openGuide(_ path: String) {
-        guard let origin else { return }
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = store
-        let reader = WKWebView(frame: .zero, configuration: configuration)
-        reader.navigationDelegate = self
-        if guideWindow == nil {
-            guideWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 630),
-                                   styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-            guideWindow?.isReleasedWhenClosed = false
-            guideWindow?.center()
-        }
-        guideWindow?.title = path == "/ai-guide" ? "AI 调用指南" : "使用指南"
-        guideWindow?.appearance = window.appearance
-        guideWindow?.contentView = reader
-        guideWindow?.makeKeyAndOrderFront(nil)
-        let guideURL = origin.appendingPathComponent(String(path.dropFirst()))
-        var components = URLComponents(url: guideURL, resolvingAgainstBaseURL: false)
-        if path == "/ai-guide" { components?.queryItems = [URLQueryItem(name: "view", value: "reader")] }
-        reader.load(URLRequest(url: components?.url ?? guideURL))
-    }
-
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        NSApp.terminate(nil)
-        return false
+        if sender === window {
+            NSApp.terminate(nil)
+            return false
+        }
+        return true
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard loaded, !quitting else { quitting = true; return .terminateNow }
-        guard !checkingEdits else { return .terminateLater }
-        checkingEdits = true
-        editor.evaluateJavaScript("Boolean(window.wechatEditorHasUnsavedChanges?.())") { [weak self] value, error in
-            guard let self else { NSApp.reply(toApplicationShouldTerminate: true); return }
-            func finish(_ close: Bool) {
-                self.checkingEdits = false
-                self.quitting = close
-                NSApp.reply(toApplicationShouldTerminate: close)
+        guard !quitting else { return .terminateNow }
+        if !workspace.editor.isDirty && !workspace.hasUnsavedChanges {
+            quitting = true
+            return .terminateNow
+        }
+        guard window.attachedSheet == nil else { return .terminateCancel }
+        let alert = NSAlert()
+        alert.messageText = "退出前是否保存当前修改？"
+        alert.addButton(withTitle: "保存并退出")
+        alert.addButton(withTitle: "不保存")
+        alert.addButton(withTitle: "取消")
+        alert.beginSheetModal(for: window) { [weak self] result in
+            guard let self else {
+                NSApp.reply(toApplicationShouldTerminate: true)
+                return
             }
-            guard (value as? Bool) == true || error != nil else { finish(true); return }
-            guard self.window.attachedSheet == nil else { finish(false); return }
-            let alert = NSAlert()
-            alert.messageText = "退出前放弃未保存的修改吗？"
-            alert.addButton(withTitle: "继续编辑")
-            alert.addButton(withTitle: "放弃修改并退出")
-            alert.beginSheetModal(for: self.window) { result in finish(result == .alertSecondButtonReturn) }
+            switch result {
+            case .alertFirstButtonReturn:
+                Task {
+                    let saved = await self.workspace.saveNow(auto: false)
+                    self.quitting = saved
+                    NSApp.reply(toApplicationShouldTerminate: saved)
+                }
+            case .alertSecondButtonReturn:
+                self.quitting = true
+                NSApp.reply(toApplicationShouldTerminate: true)
+            default:
+                NSApp.reply(toApplicationShouldTerminate: false)
+            }
         }
         return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         quitting = true
-        try? lifetime?.close()
+        workspace.backend.stop()
     }
 }
 

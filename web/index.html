@@ -99,7 +99,7 @@
           <div class="catalog-switch switch" aria-label="排版库分类">
             <button type="button" data-catalog-kind="themes" aria-pressed="false">整篇主题</button>
             <button type="button" data-catalog-kind="elements" aria-pressed="true">组件样式</button>
-            <button type="button" data-catalog-kind="skeletons" aria-pressed="false">文章骨架</button>
+            <button type="button" data-catalog-kind="skeletons" aria-pressed="false">整篇模板</button>
           </div>
           <div class="theme-accent-bar" id="theme-accent-bar" hidden>
             <div class="theme-accent-head"><span>品牌主题色</span><button type="button" id="accent-reset" class="text-button">默认</button></div>
@@ -118,7 +118,7 @@
           </div>
           <div id="effect-cat-bar" class="effect-cat-bar" aria-label="组件分类筛选"></div>
           <div id="catalog-effects" class="effect-list" aria-label="选择正文组件"></div>
-          <div id="catalog-skeletons" class="skeleton-list" aria-label="选择文章骨架" hidden></div>
+          <div id="catalog-skeletons" class="skeleton-list" aria-label="选择整篇模板" hidden></div>
         </div>
         <div id="assets-pane" class="side-section side-assets-pane" hidden>
           <div id="assets-tabs" class="catalog-switch switch assets-switch" aria-label="图片来源">
@@ -216,7 +216,7 @@
                 <div id="doc-blocks"></div>
                 <div id="doc-gutter" hidden>
                   <button type="button" id="doc-plus" aria-label="段落与插入" aria-haspopup="menu" aria-controls="doc-menu" title="点击插入或转换（也可输入 /）"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.8v8.4M7.8 12h8.4"/></svg></button>
-                  <button type="button" id="doc-drag" draggable="true" aria-label="拖拽调整段落顺序" title="按住拖拽调整顺序"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.4" fill="currentColor" stroke="none"/></svg></button>
+                  <button type="button" id="doc-drag" aria-label="拖拽调整段落顺序" title="按住拖拽调整顺序"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.4" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.4" fill="currentColor" stroke="none"/></svg></button>
                 </div>
                 <div id="doc-drop-line" hidden></div>
               </section>
@@ -284,6 +284,7 @@
             <label class="doc-insp-row"><span>正文行距</span><select id="lineHeight" class="sel-select"><option value="">跟随版式</option><option value="1.25">1.25 倍</option><option value="1.5">1.5 倍</option><option value="1.75">1.75 倍</option><option value="2">2 倍</option><option value="2.5">2.5 倍</option></select></label>
             <label class="doc-insp-row"><span>段后间距</span><select id="paragraphGap" class="sel-select"><option value="">跟随版式</option><option value="0">0 px</option><option value="4">4 px</option><option value="8">8 px</option><option value="12">12 px</option><option value="16">16 px</option><option value="24">24 px</option><option value="32">32 px</option></select></label>
             <label class="doc-insp-row"><span>正文间距（字距）</span><select id="letterSpacing" class="sel-select"><option value="">跟随版式</option><option value="0">紧密（0）</option><option value="0.05em">标准（0.05em）</option><option value="0.1em">微宽（0.1em）</option><option value="0.15em">舒展（0.15em）</option><option value="0.2em">宽裕（0.2em）</option></select></label>
+            <label class="doc-insp-row"><span>组件输出</span><select id="outputMode" class="sel-select"><option value="">原版互动</option><option value="static">静态兼容</option></select></label>
             <label class="doc-insp-row"><span>首行缩进</span><select id="firstIndent" class="sel-select"><option value="">无缩进</option><option value="2em">首行缩进 2 字</option></select></label>
             <label class="doc-insp-row"><span>左右留白</span><select id="sidePadding" class="sel-select"><option value="">跟随版式</option><option value="8">紧凑 8px</option><option value="16">标准 16px</option><option value="24">宽敞 24px</option><option value="32">杂志 32px</option></select></label>
           </div>

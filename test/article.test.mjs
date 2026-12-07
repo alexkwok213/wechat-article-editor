@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { renderWechatArticle, wechatPreviewPage } from '../lib/article.mjs';
+import { catalog, renderWechatArticle, wechatPreviewPage } from '../lib/article.mjs';
 
 const image = { src: 'data:image/png;base64,AA==', width: 100, height: 150 };
 
@@ -38,6 +38,14 @@ test('gallery retains six ordered portable images and captions, and standalone i
   assert.match(html, /overflow-x:auto/);
   for (let i = 0; i < 6; i++) assert.match(html, new RegExp('图 &amp; ' + i + '</figcaption>'));
   assert.doesNotMatch(html, /src="\.\.|卡 \(/);
+});
+
+test('image rows export at equal height without cropping images or losing captions', () => {
+  const { html } = renderWechatArticle(':::image-row\n![左图](<横图.png>)\n![右图](<竖图.png>) <!-- align:right -->\n:::', name =>
+    ({ ...image, width: name === '横图.png' ? 200 : 100, height: 100 }));
+  assert.match(html, /data-component="image-row"[^>]*display:flex/);
+  assert.match(html, /flex:2 1 0%.*?左图.*?flex:1 1 0%.*?text-align:right">右图/s);
+  assert.doesNotMatch(html, /object-fit:cover/);
 });
 
 test('repeat components have independent triggers and readable text beyond the SVGs', () => {
@@ -147,4 +155,115 @@ test('photo templates resolve each manuscript asset in order and use the manuscr
   assert.match(result.html, /左 &amp; 右/);
   assert.match(renderWechatArticle(':::frametitle\n标题｜副标题\n:::', undefined, {accentColor:'#a32641'}).html, /double #a32641/);
   assert.throws(() => renderWechatArticle(':::photocard\n没有图片\n:::'), /Markdown 图片/);
+});
+
+test('explicit title or keepH1 preserves body H1 headings instead of dropping the first one', () => {
+  const md = '# 第一章\n\n正文段落\n\n# 第二章';
+  const withDocTitle = renderWechatArticle(md, undefined, { title: '独立文章标题' });
+  assert.match(withDocTitle.html, /<h1[^>]*font-size:24px[^>]*>第一章<\/h1>/);
+  assert.match(withDocTitle.html, /<h1[^>]*font-size:24px[^>]*>第二章<\/h1>/);
+  const withKeepH1 = renderWechatArticle(md, undefined, { keepH1: true });
+  assert.match(withKeepH1.html, /<h1[^>]*>第一章<\/h1>/);
+});
+
+test('indented multi-level ordered and unordered lists render nested HTML lists instead of flattening', () => {
+  const md = [
+    '1. 第一层',
+    '  1. 第二层甲',
+    '    1. 第三层',
+    '  2. 第二层乙',
+    '2. 第一层续'
+  ].join('\n');
+  const { html } = renderWechatArticle(md);
+  assert.equal([...html.matchAll(/<ol\b/g)].length, 3);
+  assert.match(html, /第一层<ol[^>]*><li[^>]*>第二层甲<ol[^>]*><li[^>]*>第三层<\/li><\/ol><\/li><li[^>]*>第二层乙<\/li><\/ol>/);
+  assert.match(html, /<\/ol><\/li><li[^>]*>第一层续<\/li><\/ol>/);
+});
+
+test('outdented items and a switch of marker keep every nested list item in the exported article', () => {
+  const { html } = renderWechatArticle([
+    '    7. 深层开始', '  - 向外一级', '- 外层', '  3. 第三项', '  4. 第四项', '  - 同级无序', '- 外层续'
+  ].join('\n'));
+  assert.deepEqual([...html.matchAll(/<li [^>]*>([^<]+)/g)].map(match => match[1]),
+    ['深层开始', '向外一级', '外层', '第三项', '第四项', '同级无序', '外层续']);
+  assert.match(html, /<ol start="7"/);
+  assert.match(html, /外层<ol start="3"/);
+  assert.match(html, /第四项<\/li><\/ol><ul[^>]*><li[^>]*>同级无序/);
+});
+
+test('static output keeps dynamic components readable without controls, clipping or repeated media', () => {
+  const expected = {
+    motiontitle: '散步路线', steps: '核对结果', pathline: '下一站', ticker: '周末河岸散步计划',
+    reveal: '写出答案', fold: '数据来源', scrollcard: '最后回到河堤'
+  };
+  for (const effect of catalog.effects) {
+    const paths = [];
+    const { html } = renderWechatArticle(effect.example, name => { paths.push(name); return image; }, { outputMode: 'static' });
+    assert.doesNotMatch(html, /<svg|<details|<summary|scroll-snap|overflow-[xy]:auto/, effect.id);
+    if (expected[effect.id]) assert.ok(html.includes(expected[effect.id]), effect.id);
+    if (['gallery','phototap','photoplay'].includes(effect.id)) {
+      const photos = [...effect.example.matchAll(/!\[([^\]]+)\]\(<([^>]+)>\)/g)];
+      assert.deepEqual(paths, photos.map(([, , name]) => name));
+      assert.equal((html.match(/<img /g) || []).length, photos.length);
+      assert.deepEqual([...html.matchAll(/<figcaption[^>]*>([^<]+)</g)].map(([, caption]) => caption), photos.map(([, caption]) => caption));
+    }
+  }
+});
+
+test('percentage bars represent only explicit shares of 0–100 percent and preserve other values as text', () => {
+  const rows = [
+    ['0%', '0%'], ['7.5％', '7.5%'], ['100.00%', '100.00%'], ['100.000000000000001%', null],
+    ['-4%', null], ['120%', null], ['22', null], ['12件', null], ['<script>', null], ['', null]
+  ];
+  for (const [value, width] of rows) {
+    const { html } = renderWechatArticle(`:::percentbars\n${value}｜首次完成\n:::`);
+    assert.ok(html.includes(value === '<script>' ? '&lt;script&gt;' : value || '—'));
+    assert.match(html, /首次完成/);
+    assert.deepEqual([...html.matchAll(/width:([^;]+);height:6px/g)].map(match => match[1]), width ? [width] : []);
+    assert.doesNotMatch(html, /<script/);
+  }
+});
+
+test('legacy fold content stays readable after WeChat removes disclosure nodes', () => {
+  const end = '最后一行：' + '不截断的说明'.repeat(150);
+  const src = [':::fold', '旧标题 **重点**', '第二行标题', '---', '详细说明', '',
+    '[资料](https://example.org/source)', '`<例子>`', end, ':::'].join('\n');
+  const { html } = renderWechatArticle(src);
+  assert.match(html, /data-component="fold"/);
+  assert.doesNotMatch(html, /<details\b|<summary\b|<svg\b|overflow:hidden|max-height:/);
+  assert.match(html, /<strong[^>]*>重点<\/strong><br>第二行标题/);
+  assert.match(html, /详细说明<br><br><a href="https:\/\/example.org\/source"/);
+  assert.match(html, /<code[^>]*>&lt;例子&gt;<\/code>/);
+  assert.ok(html.includes(end));
+});
+
+test('all photos and captions stay visible in order when an animated preview is filtered', () => {
+  for (const type of ['phototap','photoplay']) {
+    for (const count of [1, 2, 3, 4, 5]) {
+      const names = Array.from({length:count}, (_, i) => '原图' + (i + 1));
+      const source = [':::' + type, ...names.map(n => '![' + n + '](' + n + '.jpg)'), ':::'].join('\n');
+      const resolved = [];
+      const { html } = renderWechatArticle(source, name => { resolved.push(name); return image; });
+      const previews = count === 1 ? [] : names.slice(0, type === 'photoplay' ? count : count - count % 2);
+      assert.deepEqual(resolved, [...previews, ...names].map(name => name + '.jpg'));
+      assert.doesNotMatch(html, /<details\b|<summary\b|<image\b|xlink:href/);
+      const overlays = type === 'photoplay' ? count - 1 : Math.floor(count / 2);
+      assert.equal((html.match(/background-image:url\(data:image/g) || []).length, overlays);
+      assert.equal(/<svg\b/.test(html), count > 1);
+      const plain = html.replace(/<svg\b[\s\S]*?<\/svg>/g, '');
+      assert.deepEqual([...plain.matchAll(/<figure[^>]*><img [^>]*alt="([^"]+)"/g)].map(([, alt]) => alt), names);
+      assert.deepEqual([...plain.matchAll(/<figcaption[^>]*>([^<]+)</g)].map(([, text]) => text), names);
+    }
+  }
+});
+
+test('the moving title dot follows a repeating return path and disappears in static output', () => {
+  const source = ':::motiontitle\n周末散步｜路线\n:::';
+  const { html } = renderWechatArticle(source);
+  assert.match(html, /<circle cx="3" cy="2\.5"[^>]*><animateMotion path="M0 0H114H0" dur="5s" repeatCount="indefinite"\/><\/circle>/);
+  assert.doesNotMatch(html, /attributeName="cx"/);
+  const fixed = renderWechatArticle(source, undefined, { outputMode: 'static' }).html;
+  assert.match(fixed, /路线/);
+  assert.match(fixed, /周末散步/);
+  assert.doesNotMatch(fixed, /<svg/);
 });

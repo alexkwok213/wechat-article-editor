@@ -99,9 +99,10 @@ globalThis.DocModel = (() => {
             }
             if (fields.length) {
               type = 'effect'; extra = {name: directive[1]};
-              const paired = { card:['标题','正文'], shadowcard:['标题','正文'], qa:['问题','回答'], notice:['提示','内容'], fold:['折叠标题','展开详情'], rec:['推荐标题','文章列表'], compare:['写法 A','写法 B'], reveal:['问题','答案'], quote:['引语','出处'] };
+              const paired = { card:['标题','正文'], shadowcard:['标题','正文'], qa:['问题','回答'], notice:['提示','内容'], fold:['详情标题','补充说明'], rec:['推荐标题','文章列表'], compare:['A 栏','B 栏'], reveal:['问题','答案'], quote:['引语','出处'] };
               fields.forEach((f,n) => {
                 if (paired[name]) f.label = paired[name][n];
+                else if (name === 'metrics') f.label = n % 2 ? '指标' : '数值';
                 else if (name === 'steps') f.label = '步骤 ' + (n + 1);
                 else if (name === 'gallery') f.label = '图注 ' + (n + 1);
                 else f.label = n % 2 ? '事件' : '时间';

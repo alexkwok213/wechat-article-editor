@@ -66,10 +66,10 @@ cp "$toolchain/bin/node" "$resources/runtime/bin/"
 cp "$toolchain/LICENSE" "$resources/runtime/"
 # Only distributable resources enter the app, never a working project directory.
 cp package.json package-lock.json cli.mjs mcp.mjs server.mjs AI调用.md 配置公众号.command "$editor/"
-cp lib/{article,effects,paragraph-styles,profile,runtime,studio,wechat}.mjs "$editor/lib/"
-cp web/{index.html,template-photo.svg,editor.js,editor.css,guide.css,doc-model.js,doc-view.js} "$editor/web/"
+cp lib/{article,article-templates,effects,paragraph-styles,profile,runtime,studio,wechat}.mjs "$editor/lib/"
+cp web/{index.html,canvas.html,canvas.css,canvas.js,template-photo.svg,editor.js,editor.css,doc-model.js,doc-view.js} "$editor/web/"
 "$project/node_modules/.bin/esbuild" web/src/writer.js --bundle --minify --format=iife --target=es2022 --outfile="$editor/web/dist/writer.js"
-cp desktop/{service.mjs,使用指南.md} "$editor/desktop/"
+cp desktop/{service.mjs,guide.css,使用指南.md} "$editor/desktop/"
 cp desktop/使用指南.md "$stage/payload/"
 
 (cd "$editor" && "$toolchain/bin/node" "$toolchain/lib/node_modules/npm/bin/npm-cli.js" ci \
@@ -77,7 +77,8 @@ cp desktop/使用指南.md "$stage/payload/"
 xcrun clang -O2 -Wall -Wextra -Werror -target arm64-apple-macos14.0 desktop/cli-launcher.c \
   -o "$contents/MacOS/wechat-article"
 xcrun swiftc -parse-as-library -O -target arm64-apple-macos14.0 desktop/*.swift \
-  -framework AppKit -framework WebKit -framework Security -o "$contents/MacOS/WechatArticleEditor"
+  -framework AppKit -framework SwiftUI -framework WebKit -framework Security -framework UniformTypeIdentifiers \
+  -o "$contents/MacOS/WechatArticleEditor"
 
 # Retain Node's upstream signature and check the arm64 native runtime before sealing the bundle.
 plutil -lint "$contents/Info.plist"
@@ -102,6 +103,11 @@ codesign --verify --deep --strict --verbose=2 "$app"
   if (!pixels.length || !new DatabaseSync(":memory:").prepare("select 1 as ok").get().ok || !McpServer) process.exit(1);
 ')
 "$contents/MacOS/wechat-article" catalog >/dev/null
+
+# Test the exact bundled Node service and WebKit assets before creating an installer.
+echo "验收 App 包内正文编辑、分隔线删除、撤销与保存重开…"
+WX_PACKAGED_RESOURCES="$resources" "$toolchain/bin/node" --test \
+  --test-name-pattern='embedded canvas (restores|converts the empty|selects and deletes|places dropped pictures|preserves|keeps the insertion|formats|aligns|deletes)' test/editor-input.test.mjs
 
 ln -s /Applications "$stage/payload/Applications"
 image=公众号编辑器-macOS-arm64.dmg

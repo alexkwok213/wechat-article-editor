@@ -11,13 +11,17 @@ import {renderWechatArticle} from './lib/article.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const resources = new Map([
   ['/', ['web/index.html', 'text/html; charset=utf-8']],
+  ['/canvas.html', ['web/canvas.html', 'text/html; charset=utf-8']],
+  ['/canvas.css', ['web/canvas.css', 'text/css; charset=utf-8']],
+  ['/canvas.js', ['web/canvas.js', 'text/javascript; charset=utf-8']],
   ['/template-photo.svg', ['web/template-photo.svg', 'image/svg+xml']],
-  ['/guide.css', ['web/guide.css', 'text/css; charset=utf-8']],
+  ['/guide.css', ['desktop/guide.css', 'text/css; charset=utf-8']],
   ['/editor.css', ['web/editor.css', 'text/css; charset=utf-8']],
   ['/effects.mjs', ['lib/effects.mjs', 'text/javascript; charset=utf-8']],
   ['/lib/effects.mjs', ['lib/effects.mjs', 'text/javascript; charset=utf-8']],
   ['/paragraph-styles.mjs', ['lib/paragraph-styles.mjs', 'text/javascript; charset=utf-8']],
   ['/article.mjs', ['lib/article.mjs', 'text/javascript; charset=utf-8']],
+  ['/article-templates.mjs', ['lib/article-templates.mjs', 'text/javascript; charset=utf-8']],
   ['/doc-model.js', ['web/doc-model.js', 'text/javascript; charset=utf-8']],
   ['/doc-view.js', ['web/doc-view.js', 'text/javascript; charset=utf-8']],
   ['/dist/writer.js', ['web/dist/writer.js', 'text/javascript; charset=utf-8']],
@@ -98,7 +102,8 @@ export function createServer(runtime = createRuntime(), openSetup = openAccountS
       if (url.pathname==='/api/wechat-drafts' && req.method==='GET') return json(res,200,await runtime.listDrafts(Number(url.searchParams.get('offset') || 0)));
       if (url.pathname==='/api/wechat-drafts/delete' && req.method==='POST') { const body=await readObject(req); return json(res,200,await runtime.deleteDraft(body.mediaId)); }
       if (url.pathname==='/api/wechat-published' && req.method==='GET') return json(res,200,await runtime.listPublished(Number(url.searchParams.get('offset') || 0)));
-      if (url.pathname==='/api/wechat-materials' && req.method==='GET') return json(res,200,await runtime.listMaterials(Number(url.searchParams.get('offset') || 0)));
+      if (url.pathname==='/api/wechat-materials' && req.method==='GET') return json(res,200,await runtime.listMaterials(Number(url.searchParams.get('offset') || 0), url.searchParams.get('type') || 'image'));
+      if (url.pathname==='/api/wechat-materials/video' && req.method==='GET') return json(res,200,await runtime.getVideoMaterial(url.searchParams.get('mediaId') || ''));
       if (url.pathname==='/api/account' && req.method==='GET') return json(res,200,await runtime.account({avatar:true}));
       if (url.pathname==='/api/account/profile' && req.method==='POST') return json(res,200,await runtime.account({refresh:true, avatar:true}));
       if (url.pathname==='/api/account/setup' && req.method==='POST') {
@@ -111,12 +116,15 @@ export function createServer(runtime = createRuntime(), openSetup = openAccountS
       }
       if (url.pathname==='/api/preview' && req.method==='POST') return json(res,200,await studio.previewChanges(await readObject(req)));
       if (url.pathname==='/api/articles') {
-        if (req.method==='GET') return json(res,200,await studio.list());
+        if (req.method==='GET') return json(res,200,await studio.list({summariesOnly:url.searchParams.get('view')==='summary'}));
         if (req.method==='POST') {
           const doc=await readObject(req);
           if (doc.id || doc.revision) throw failure(400,'新建文章无需填写 id 或 revision');
           return json(res,201,await studio.save(doc));
         }
+      }
+      if (url.pathname==='/api/articles/import' && req.method==='POST') {
+        return json(res,201,await studio.importMarkdown(await readObject(req)));
       }
       const [,idEncoded,action,nameEncoded] = url.pathname.match(/^\/api\/articles\/([^/]+)(?:\/(assets|duplicate|preview|draft|publish|status|mobile-preview)(?:\/([^/]+))?)?$/) || [];
       if (!idEncoded || nameEncoded && action!=='assets') throw failure(404,'接口不存在');

@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { mkdir, opendir } from 'node:fs/promises';
+import { mkdir, opendir, realpath } from 'node:fs/promises';
 import { createServer } from '../server.mjs';
 import { defaultRoot } from '../lib/runtime.mjs';
 
@@ -29,8 +29,9 @@ try {
   const root = process.env.WECHAT_EDITOR_ROOT || defaultRoot;
   await mkdir(root, { recursive: true, mode: 0o700 });
   await (await opendir(root)).close();
+  const workspaceRoot = await realpath(root);
   server.listen(0, '127.0.0.1', () => {
-    process.stdout.write(JSON.stringify({ port: server.address().port, token }) + '\n');
+    process.stdout.write(JSON.stringify({ port: server.address().port, token, workspaceRoot }) + '\n');
   });
 } catch {
   process.stdout.write(JSON.stringify({ error: 'workspace' }) + '\n');

@@ -35,7 +35,7 @@ export const SLASH_COMMANDS = [
   { cmd: 'effect:metrics', mark: 'Ⅲ', label: '三列数据卡', desc: '横向三栏核心数据与亮点指标', group: 'wechat', keywords: ['三列', '数据卡', '指标', 'metrics', 'shuju', 'sanlie'] },
   { cmd: 'effect:steps', mark: '①', label: '动态步骤', desc: '按顺序点亮每一步操作流程', group: 'wechat', keywords: ['动态步骤', '步骤', '流程', 'steps', 'step', 'buzhou', 'bz', 'liucheng', 'lc'] },
   { cmd: 'effect:reveal', mark: '◉', label: '点击揭晓', desc: '点击展开答案的互动问答卡片', group: 'wechat', keywords: ['点击揭晓', '揭晓', '问答', '答案', 'reveal', 'quiz', 'jiexiao', 'jx', 'wenda', 'wd', 'daan', 'da'] },
-  { cmd: 'effect:fold', mark: '▾', label: '点击展开详情', desc: '折叠收纳补充资料，点击展开', group: 'wechat', keywords: ['折叠', '展开', '详情', 'fold', 'zhedie', 'zhankai'] },
+  { cmd: 'effect:fold', mark: '▭', label: '详情卡', desc: '直接显示背景资料、来源或补充说明', group: 'wechat', keywords: ['折叠', '展开', '详情', 'fold', 'zhedie', 'zhankai'] },
   { cmd: 'effect:quote', mark: '❞', label: '引语金句卡', desc: '突出展示金句与出处署名', group: 'wechat', keywords: ['引语卡片', '引语', '金句', '卡片', 'quote', 'card', 'yinyu', 'yy', 'jinju', 'jj', 'kapian', 'kp'] },
   { cmd: 'effect:timeline', mark: '⋮', label: '时间线', desc: '用竖向节点串起事件发展历程', group: 'wechat', keywords: ['时间线', '时间轴', '历程', 'timeline', 'shijianxian', 'sjx', 'shijianzhou', 'sjz'] },
   { cmd: 'effect:gallery', mark: '▤', label: '横滑图集', desc: '多张图片左右滑动并附图注', group: 'wechat', keywords: ['横滑图集', '图集', '相册', '轮播', 'gallery', 'tuji', 'tj', 'henghua', 'hh'] },

@@ -111,3 +111,28 @@ test('document paragraph rules and named body paragraphs survive Markdown and re
   assert.match(renderWechatArticle('~~~\n' + header + '\n~~~').html, /wx:paragraph-styles/);
   assert.doesNotMatch(renderWechatArticle('<!-- wx:paragraph-styles {"quote":{"edge":"left","stroke":"red;position:fixed"}} -->\n\n> 原文').html, /style="[^"]*position:fixed/);
 });
+
+test('empty list items and nested lists round-trip cleanly', () => {
+  const md = '1. 第一项\n  - 子项 A\n  - 子项 B\n2. ';
+  const doc = markdownToTiptap(md);
+  assert.equal(doc.content.length, 1);
+  assert.equal(doc.content[0].type, 'orderedList');
+  assert.equal(doc.content[0].content.length, 2);
+  assert.equal(doc.content[0].content[0].content[1].type, 'bulletList');
+  assert.equal(tiptapToMarkdown(doc), md);
+});
+
+test('portable Markdown alerts retain their kind and inline formatting through editing and publication', () => {
+  for (const kind of ['TIP', 'NOTE', 'IMPORTANT', 'WARNING', 'CAUTION']) {
+    const md = '> [!' + kind + ']\n> **第一步**\n> 第二步';
+    const parsed = markdownToTiptap(md);
+    assert.equal(parsed.content[0].attrs.alertKind, kind);
+    assert.equal(tiptapToMarkdown(parsed), md);
+    const {html} = renderWechatArticle(md);
+    assert.match(html, /border-left:3px solid/);
+    assert.match(html, /第一步/);
+    assert.match(html, /第二步/);
+    assert.ok(!html.includes('[!'));
+  }
+  assert.match(renderWechatArticle('> [!OTHER]\n> 引文').html, /\[!OTHER\]/);
+});

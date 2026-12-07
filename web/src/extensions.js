@@ -3,6 +3,8 @@
 import { effectPattern, effectById, formFor } from '../../lib/effects.mjs';
 
 import { Mark, Node } from '@tiptap/core';
+import { NodeSelection, Plugin, Selection, TextSelection } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { FONT_STACKS } from './markdown.js';
 import { compatibleStyles, parseComponentData, serializeComponentData } from './component-data.js';
 
@@ -122,6 +124,62 @@ export const InlineBg = Mark.create({
   }
 });
 
+// TextSelection snaps block boundaries back to a text position. Keep the exact
+// boundary of an image so an adjacent, unselected image is never included.
+function imageRangeAt($anchor, $head) {
+  if ($anchor.pos === $head.pos) return null;
+  const from = $anchor.min($head);
+  const to = $anchor.max($head);
+  return from.nodeAfter?.type.name === 'wechatImage' || to.nodeBefore?.type.name === 'wechatImage'
+    ? new ImageRangeSelection($anchor, $head)
+    : null;
+}
+
+function imageRangeBookmark(anchor, head) {
+  return {
+    map(mapping) {
+      return imageRangeBookmark(mapping.map(anchor), mapping.map(head));
+    },
+    resolve(doc) {
+      const $anchor = doc.resolve(anchor);
+      const $head = doc.resolve(head);
+      return imageRangeAt($anchor, $head) || TextSelection.between($anchor, $head);
+    }
+  };
+}
+
+class ImageRangeSelection extends Selection {
+  eq(other) {
+    return other instanceof ImageRangeSelection && other.anchor === this.anchor && other.head === this.head;
+  }
+
+  map(doc, mapping) {
+    return this.getBookmark().map(mapping).resolve(doc);
+  }
+
+  getBookmark() {
+    return imageRangeBookmark(this.anchor, this.head);
+  }
+
+  toJSON() {
+    return { type: 'wxImageRange', anchor: this.anchor, head: this.head };
+  }
+
+  static fromJSON(doc, { anchor, head }) {
+    return imageRangeBookmark(anchor, head).resolve(doc);
+  }
+}
+
+Selection.jsonID('wxImageRange', ImageRangeSelection);
+
+export const WechatImageRow = Node.create({
+  name: 'wechatImageRow',
+  group: 'block',
+  content: 'wechatImage+',
+  parseHTML() { return [{ tag: 'div[data-wx-image-row]' }]; },
+  renderHTML() { return ['div', { class: 'wx-image-row', 'data-wx-image-row': '' }, 0]; }
+});
+
 export function createWechatImage(assetOpt) {
   const getAssetUrl = typeof assetOpt === 'function' ? assetOpt : assetOpt.getAssetUrl;
   const getAssets = typeof assetOpt === 'function' ? null : assetOpt.getAssets;
@@ -129,23 +187,63 @@ export function createWechatImage(assetOpt) {
     name: 'wechatImage',
     group: 'block',
     atom: true,
-    draggable: true,
+    draggable: false,
     selectable: true,
     addAttributes() {
       return {
         src: { default: '' },
-        caption: { default: '' }
+        caption: { default: '' },
+        textAlign: { default: null }
       };
     },
-    parseHTML() { return [{ tag: 'figure[data-wx-image]', getAttrs: el => ({ src: el.dataset.wxImage, caption: el.querySelector('img')?.alt || '' }) }]; },
+    parseHTML() {
+      return [{ tag: 'figure[data-wx-image]', getAttrs: el => ({
+        src: el.dataset.wxImage,
+        caption: el.querySelector('img')?.alt || '',
+        textAlign: ['left', 'center', 'right', 'justify'].includes(el.dataset.captionAlign) ? el.dataset.captionAlign : null
+      }) }];
+    },
     renderHTML({ node }) {
-      return ['figure', { 'data-wx-image': node.attrs.src || '' }, ['img', { src: getAssetUrl(node.attrs.src || ''), alt: node.attrs.caption || '' }]];
+      return ['figure', { 'data-wx-image': node.attrs.src || '', 'data-caption-align': node.attrs.textAlign },
+        ['img', { src: getAssetUrl(node.attrs.src || ''), alt: node.attrs.caption || '' }]];
+    },
+    addProseMirrorPlugins() {
+      return [new Plugin({
+        props: {
+          createSelectionBetween(_view, $anchor, $head) {
+            return imageRangeAt($anchor, $head);
+          },
+          handleClickOn(view, _pos, node, nodePos, event, direct) {
+            if (!direct || !event.shiftKey || node.type.name !== 'wechatImage') return false;
+            const { doc, selection } = view.state;
+            const edge = selection.anchor <= nodePos ? nodePos + node.nodeSize : nodePos;
+            const range = imageRangeAt(selection.$anchor, doc.resolve(edge));
+            if (!range) return false;
+            if (!selection.eq(range)) view.dispatch(view.state.tr.setSelection(range).setMeta('pointer', true));
+            return true;
+          },
+          decorations({ doc, selection }) {
+            if (selection.empty || selection instanceof NodeSelection) return null;
+            const { from, to } = selection;
+            const ranges = [];
+            doc.nodesBetween(from, to, (node, pos) => {
+              if (node.type.name === 'wechatImage' && pos >= from && pos + node.nodeSize <= to) {
+                ranges.push(Decoration.node(pos, pos + node.nodeSize, { class: 'wx-image-range-selected' }));
+              }
+              if (node.isTextblock) return false;
+            });
+            return ranges.length ? DecorationSet.create(doc, ranges) : null;
+          }
+        }
+      })];
     },
     addNodeView() {
       return ({ node, editor, getPos }) => {
         let currentNode = node;
         const dom = document.createElement('figure');
         dom.className = 'wx-image-node';
+        dom.contentEditable = 'false';
+        dom.draggable = false;
         dom.setAttribute('data-wx-image', node.attrs.src || '');
 
         const actions = document.createElement('div');
@@ -185,24 +283,39 @@ export function createWechatImage(assetOpt) {
         del.textContent = '删除图片';
         del.addEventListener('click', () => {
           const pos = getPos();
-          if (typeof pos === 'number') editor.chain().focus().deleteRange({ from: pos, to: pos + currentNode.nodeSize }).run();
+          if (typeof pos !== 'number') return;
+          const { state } = editor;
+          const at = state.doc.resolve(pos);
+          if (at.parent.type.name === 'wechatImageRow' && at.parent.childCount === 2) {
+            const remaining = at.parent.child(1 - at.index());
+            editor.view.dispatch(state.tr.replaceWith(at.before(), at.after(), remaining));
+            editor.commands.focus();
+          } else {
+            editor.chain().focus().deleteRange({ from: pos, to: pos + currentNode.nodeSize }).run();
+          }
         });
         actions.append(swapSelect, swapBtn, del);
 
         const img = document.createElement('img');
         img.alt = node.attrs.caption || '';
+        img.addEventListener('load', () => {
+          dom.style.flexGrow = img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 1;
+        });
         const url = getAssetUrl(node.attrs.src || '');
         if (url) img.src = url;
 
         const caption = document.createElement('input');
         caption.type = 'text';
         caption.className = 'wx-image-caption';
+        caption.setAttribute('aria-label', '图片图注');
         caption.placeholder = '输入图注（可选）';
         caption.value = node.attrs.caption || '';
+        caption.style.textAlign = node.attrs.textAlign || '';
+        caption.addEventListener('focus', () => assetOpt.onCaptionFocus?.(caption, getPos));
         caption.addEventListener('change', () => {
           const pos = getPos();
-          if (typeof pos !== 'number') return;
-          editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...currentNode.attrs, caption: caption.value }));
+          if (typeof pos !== 'number' || caption.value === currentNode.attrs.caption) return;
+          editor.view.dispatch(editor.state.tr.setNodeAttribute(pos, 'caption', caption.value));
         });
         caption.addEventListener('keydown', e => {
           if (e.key === 'Enter') {
@@ -222,10 +335,14 @@ export function createWechatImage(assetOpt) {
             if (updated.type.name !== 'wechatImage') return false;
             currentNode = updated;
             const nextUrl = getAssetUrl(updated.attrs.src || '');
-            if (!nextUrl) img.removeAttribute('src');
-            else if (img.getAttribute('src') !== nextUrl) img.src = nextUrl;
+            if (!nextUrl || img.getAttribute('src') !== nextUrl) {
+              dom.style.flexGrow = '';
+              if (nextUrl) img.src = nextUrl;
+              else img.removeAttribute('src');
+            }
             img.alt = updated.attrs.caption || '';
             dom.dataset.wxImage = updated.attrs.src || '';
+            caption.style.textAlign = updated.attrs.textAlign || '';
             if (document.activeElement !== caption && caption.value !== (updated.attrs.caption || '')) {
               caption.value = updated.attrs.caption || '';
             }
@@ -242,9 +359,9 @@ const PAIRED_LABELS = {
   shadowcard: ['卡片标题', '精选正文'],
   qa: ['问题 Q', '回答 A'],
   notice: ['提示标题', '提示内容'],
-  fold: ['折叠标题', '展开详情内容'],
+  fold: ['详情标题', '补充说明'],
   rec: ['推荐栏标题', '往期文章列表'],
-  compare: ['写法 A', '写法 B'],
+  compare: ['A 栏', 'B 栏'],
   quote: ['引语正文', '出处 / 署名'],
   reveal: ['问题', '揭晓答案']
 };
@@ -261,7 +378,7 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
     name: 'wechatComponent',
     group: 'block',
     atom: true,
-    draggable: true,
+    draggable: false,
     selectable: true,
     addAttributes() {
       return {
@@ -277,9 +394,12 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
       return ({ node, editor, getPos }) => {
         let currentNode = node;
         let editMode = 'none'; // 'none' | 'form' | 'raw'
+        let inlineEditing = false;
         let draftData = null;
 
         const dom = el('div', 'wx-component-node');
+        dom.contentEditable = 'false';
+        dom.draggable = false;
         dom.setAttribute('data-wx-component', node.attrs.name || 'raw');
 
         const bar = el('div', 'wx-component-bar');
@@ -331,17 +451,19 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
               if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
                 section.querySelectorAll('animate[repeatCount="indefinite"], animateMotion[repeatCount="indefinite"]').forEach(el => el.remove());
               }
-              section.querySelectorAll('img, image').forEach((img, idx) => {
-                if (img.localName === 'image') {
-                  img.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', paths[idx] || '');
+              section.querySelectorAll('img, svg[style*="background-image"]').forEach((img, idx) => {
+                if (img.localName === 'svg') {
+                  img.style.backgroundImage = paths[idx] ? `url(${JSON.stringify(paths[idx])})` : 'none';
                   return;
                 }
                 img.removeAttribute('width');
                 img.removeAttribute('height');
-                if (paths[idx]) img.src = paths[idx];
+                if (img.style.width === '1px') img.style.removeProperty('width');
+                if (paths[idx]) img.src = paths[idx]; else img.removeAttribute('src');
               });
               preview.replaceChildren(...section.childNodes);
               preview.classList.remove('wx-component-error');
+              bindInlineFields();
               return;
             }
           } catch (error) {
@@ -350,6 +472,140 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
             return;
           }
           preview.textContent = raw;
+        }
+
+        function bindInlineFields() {
+          const rootEl = preview.firstElementChild;
+          if (!rootEl || !effectById.has(currentNode.attrs.name)) return;
+          const compId = rootEl.dataset.component || currentNode.attrs.name;
+          const formName = formFor(compId);
+
+          const attach = (targetEl, { getValue, setValue, multiline = false, hasDecor = false }) => {
+            if (!targetEl) return;
+            targetEl.contentEditable = 'true';
+            targetEl.spellcheck = false;
+            targetEl.classList.add('wx-inline-field');
+            let fieldComposing = false;
+            const readText = () => {
+              const rawText = (targetEl.innerText || '').replace(/\r\n?/g, '\n');
+              return multiline ? rawText.replace(/\n$/, '') : rawText.replace(/\n+/g, ' ').trim();
+            };
+            const syncField = () => {
+              if (!draftData) draftData = parseComponentData(formName, currentNode.attrs.raw);
+              setValue(draftData, readText());
+              commitRawString(serializeComponentData(currentNode.attrs.name, draftData));
+            };
+            targetEl.addEventListener('dragstart', e => { e.stopPropagation(); });
+            targetEl.addEventListener('drop', e => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (e.dataTransfer?.types?.includes('text/x-wx-block')) return;
+              const text = (e.dataTransfer?.getData('text/plain') || '').trim();
+              if (!text || /^:::[a-z]+/m.test(text)) return;
+              document.execCommand('insertText', false, multiline ? text : text.replace(/\s+/g, ' '));
+              syncField();
+            });
+            targetEl.addEventListener('paste', e => {
+              e.preventDefault();
+              e.stopPropagation();
+              const rawText = (e.clipboardData?.getData('text/plain') || '').replace(/\r\n?/g, '\n');
+              const cleaned = multiline ? rawText : rawText.replace(/\n+/g, ' ');
+              document.execCommand('insertText', false, cleaned);
+              syncField();
+            });
+            targetEl.addEventListener('focus', () => {
+              inlineEditing = true;
+              draftData = parseComponentData(formName, currentNode.attrs.raw);
+              const rawVal = getValue(draftData) || '';
+              if (hasDecor || /[*+~`\[]/.test(rawVal)) {
+                targetEl.textContent = rawVal;
+              }
+            });
+            targetEl.addEventListener('compositionstart', () => { fieldComposing = true; });
+            targetEl.addEventListener('compositionend', () => { fieldComposing = false; syncField(); });
+            targetEl.addEventListener('input', () => { if (!fieldComposing) syncField(); });
+            targetEl.addEventListener('keydown', e => {
+              if (fieldComposing || e.isComposing || e.keyCode === 229) return;
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                targetEl.blur();
+                return;
+              }
+              if (!multiline && e.key === 'Enter') {
+                e.preventDefault();
+                targetEl.blur();
+              }
+            });
+            targetEl.addEventListener('blur', () => {
+              syncField();
+              inlineEditing = false;
+              if (editMode === 'none') renderPreview(currentNode.attrs.raw || '');
+            });
+          };
+
+          if (compId === 'compare') {
+            const cols = rootEl.querySelectorAll(':scope > section');
+            attach(cols[0]?.querySelectorAll('p')[1], { getValue: d => d.first, setValue: (d, v) => { d.first = v; }, multiline: true });
+            attach(cols[1]?.querySelectorAll('p')[1], { getValue: d => d.second, setValue: (d, v) => { d.second = v; }, multiline: true });
+            return;
+          }
+          if (compId === 'card') {
+            const secs = rootEl.querySelectorAll(':scope > section');
+            attach(secs[0], { getValue: d => d.first, setValue: (d, v) => { d.first = v; } });
+            attach(secs[1]?.querySelector('p'), { getValue: d => d.second, setValue: (d, v) => { d.second = v; }, multiline: true });
+            return;
+          }
+          if (compId === 'qa') {
+            const ps = rootEl.querySelectorAll(':scope > p');
+            attach(ps[0]?.querySelector('strong'), { getValue: d => d.first, setValue: (d, v) => { d.first = v; }, multiline: currentNode.attrs.name === 'reveal' });
+            attach(ps[1]?.querySelector('span:last-child'), { getValue: d => d.second, setValue: (d, v) => { d.second = v; }, multiline: true });
+            return;
+          }
+          if (formName === 'card' || compId === 'fold' || compId === 'shadowcard' || compId === 'notice' || compId === 'rec' || compId === 'quote') {
+            const ps = rootEl.querySelectorAll('p');
+            attach(ps[0], { getValue: d => d.first, setValue: (d, v) => { d.first = v; }, multiline: compId === 'quote' || currentNode.attrs.name === 'fold', hasDecor: compId === 'rec' || compId === 'axiscard' });
+            attach(ps[1], { getValue: d => d.second, setValue: (d, v) => { d.second = v; }, multiline: compId !== 'quote', hasDecor: compId === 'quote' || compId === 'axiscard' });
+            return;
+          }
+          if (formName === 'numtitle') {
+            attach(rootEl.querySelector('section > span'), { getValue: d => d.num, setValue: (d, v) => { d.num = v; } });
+            attach(rootEl.querySelector('section > strong'), { getValue: d => d.title, setValue: (d, v) => { d.title = v; } });
+            attach(rootEl.querySelector(':scope > p'), { getValue: d => d.sub, setValue: (d, v) => { d.sub = v; } });
+            return;
+          }
+          if (formName === 'linetitle' || formName === 'tagtitle') {
+            attach(rootEl.querySelector('strong'), { getValue: d => d.title, setValue: (d, v) => { d.title = v; }, hasDecor: compId === 'symboltitle' });
+            attach(rootEl.querySelector('p'), { getValue: d => d.sub, setValue: (d, v) => { d.sub = v; } });
+            return;
+          }
+          if (formName === 'follow') {
+            const ps = rootEl.querySelectorAll('p');
+            attach(ps[0], { getValue: d => d.title, setValue: (d, v) => { d.title = v; }, hasDecor: true });
+            attach(ps[1], { getValue: d => d.sub, setValue: (d, v) => { d.sub = v; } });
+            return;
+          }
+          if (formName === 'pilltitle' || formName === 'split') {
+            const spans = rootEl.querySelectorAll(':scope > span');
+            attach(spans[1], { getValue: d => d.text, setValue: (d, v) => { d.text = v; } });
+            return;
+          }
+          if (formName === 'engage') {
+            attach(rootEl.querySelector('p'), { getValue: d => d.text, setValue: (d, v) => { d.text = v; } });
+            return;
+          }
+          if (formName === 'metrics') {
+            rootEl.querySelectorAll(':scope > section').forEach((cell, idx) => {
+              attach(cell.querySelector('strong'), { getValue: d => d.items?.[idx]?.time || '', setValue: (d, v) => { if (d.items?.[idx]) d.items[idx].time = v; } });
+              attach(cell.querySelector('p'), { getValue: d => d.items?.[idx]?.event || '', setValue: (d, v) => { if (d.items?.[idx]) d.items[idx].event = v; } });
+            });
+            return;
+          }
+          if (formName === 'timeline') {
+            rootEl.querySelectorAll('li').forEach((li, idx) => {
+              attach(li.querySelector('strong'), { getValue: d => d.items?.[idx]?.time || '', setValue: (d, v) => { if (d.items?.[idx]) d.items[idx].time = v; } });
+              attach(li.querySelector('p'), { getValue: d => d.items?.[idx]?.event || '', setValue: (d, v) => { if (d.items?.[idx]) d.items[idx].event = v; } });
+            });
+          }
         }
 
         function commitRawString(nextRaw) {
@@ -493,17 +749,18 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
 
           if (name === 'timeline' || name === 'metrics') {
             const isMetrics = name === 'metrics';
+            const isPercent = currentNode.attrs.name === 'percentbars';
             const list = el('div', 'wx-form-list');
             draftData.items.forEach((item, idx) => {
               const row = el('div', 'wx-form-row wx-form-timeline');
               const timeInput = el('input', 'wx-form-input');
               timeInput.type = 'text';
-              timeInput.placeholder = isMetrics ? '核心数值' : '时间节点';
+              timeInput.placeholder = isPercent ? '百分比，如 75%' : (isMetrics ? '核心数值' : '时间节点');
               timeInput.value = item.time;
               timeInput.oninput = () => { draftData.items[idx].time = timeInput.value; syncFormChange(); };
               const eventInput = el('input', 'wx-form-input');
               eventInput.type = 'text';
-              eventInput.placeholder = '事件说明';
+              eventInput.placeholder = isMetrics ? '指标说明' : '事件说明';
               eventInput.value = item.event;
               eventInput.oninput = () => { draftData.items[idx].event = eventInput.value; syncFormChange(); };
               const rm = el('button', 'wx-node-btn danger', '×');
@@ -517,10 +774,10 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
               row.append(timeInput, eventInput, rm);
               list.append(row);
             });
-            const add = el('button', 'wx-node-btn', '+ 添加时间节点');
+            const add = el('button', 'wx-node-btn', isMetrics ? '+ 添加指标项' : '+ 添加时间节点');
             add.type = 'button';
             add.addEventListener('click', () => {
-              draftData.items.push({ time: '新节点', event: '填写事件内容' });
+              draftData.items.push(isMetrics ? { time: isPercent ? '—' : '99%', event: '指标说明' } : { time: '新节点', event: '填写事件内容' });
               syncFormChange();
               buildForm();
             });
@@ -621,7 +878,10 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
           const pos = getPos();
           if (typeof pos === 'number') editor.chain().focus().deleteRange({ from: pos, to: pos + currentNode.nodeSize }).run();
         });
-        preview.addEventListener('dblclick', () => setEditMode(currentNode.attrs.name === 'raw' ? 'raw' : 'form'));
+        preview.addEventListener('dblclick', e => {
+          if (e.target?.closest?.('.wx-inline-field')) return;
+          setEditMode(currentNode.attrs.name === 'raw' ? 'raw' : 'form');
+        });
         editBox.addEventListener('input', () => {
           editBox.rows = Math.max(4, editBox.value.split('\n').length + 1);
           renderPreview(editBox.value);
@@ -629,7 +889,7 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
         });
         editBox.addEventListener('blur', () => commitRawString(editBox.value));
 
-        const restyle = () => renderPreview(currentNode.attrs.raw || '');
+        const restyle = () => { if (!inlineEditing) renderPreview(currentNode.attrs.raw || ''); };
         editor.on('restyleComponents', restyle);
         restyle();
         dom.append(bar, preview, formWrap, editBox);
@@ -637,7 +897,11 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
         return {
           dom,
           destroy: () => editor.off('restyleComponents', restyle),
-          stopEvent: event => bar.contains(event.target) || formWrap.contains(event.target) || editBox.contains(event.target),
+          stopEvent: event => {
+            const t = event.target;
+            const elTarget = t instanceof Element ? t : t?.parentElement;
+            return bar.contains(t) || formWrap.contains(t) || editBox.contains(t) || Boolean(elTarget?.closest('.wx-inline-field'));
+          },
           ignoreMutation: () => true,
           update: updated => {
             if (updated.type.name !== 'wechatComponent') return false;
@@ -645,7 +909,7 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
             currentNode = updated;
             if (changedStyle) refreshStyles();
             dom.dataset.wxComponent = updated.attrs.name;
-            if (editMode === 'none') renderPreview(updated.attrs.raw || '');
+            if (editMode === 'none' && !inlineEditing) renderPreview(updated.attrs.raw || '');
             return true;
           }
         };
