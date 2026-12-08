@@ -26,14 +26,16 @@ struct WechatPreviewWebView: NSViewRepresentable {
         <!doctype html>
         <html lang="zh-CN">
         <head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
-        body { margin: 0; padding: 24px 16px; background: #ececee; font-family: -apple-system, "PingFang SC", sans-serif; }
-        .phone { max-width: 390px; margin: 0 auto; background: #fff; color: #222; border-radius: 22px; padding: 24px 18px; box-shadow: 0 12px 36px rgba(0,0,0,.12); }
+        body { margin: 0; padding: 26px 16px 40px; background: #f0efea; font-family: -apple-system, "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
+        .phone { max-width: 396px; margin: 0 auto; background: #fcfbf8; color: #1c1917; border-radius: 28px; border: 1px solid rgba(28,25,23,.08); box-shadow: 0 18px 48px rgba(0,0,0,.09); overflow: hidden; }
+        .phone-chrome { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px 10px; font-size: 11px; font-weight: 600; color: rgba(28,25,23,.48); border-bottom: 1px solid rgba(28,25,23,.06); }
+        .phone-body { padding: 20px 18px 28px; }
         @media (prefers-color-scheme: dark) {
-          body { background: #1c1c1e; }
-          .phone { box-shadow: 0 14px 40px rgba(0,0,0,.48); }
+          body { background: #141414; }
+          .phone { box-shadow: 0 20px 54px rgba(0,0,0,.52); border-color: rgba(255,255,255,.10); }
         }
         </style></head>
-        <body><div class="phone">\(html)</div></body>
+        <body><div class="phone"><div class="phone-chrome"><span>9:41</span><span>微信手机预览</span><span>•••</span></div><div class="phone-body">\(html)</div></div></body>
         </html>
         """
         webView.loadHTMLString(wrapped, baseURL: nil)
@@ -63,6 +65,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var previewError: String?
     private var previewRequest = 0
     @Published var zoom: CGFloat = 1.0
+    @Published var mobileViewport: Bool = false
     @Published var showLeftSidebar: Bool = true
     @Published var showRightInspector: Bool = true
     @Published var focusMode: Bool = false
@@ -115,6 +118,8 @@ final class WorkspaceModel: ObservableObject {
     @Published var showHyperlinkSheet: Bool = false
     @Published var showWechatToolsSheet: Bool = false
     @Published var showHistorySheet: Bool = false
+    @Published var showAISheet: Bool = false
+    @Published var showBlueprintSheet: Bool = false
     @Published var hasExternalConflict: Bool = false
 
     var onServiceReady: (() -> Void)?
@@ -774,12 +779,13 @@ final class WorkspaceModel: ObservableObject {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.codex")
     }
 
-    func codexComposerURL() async throws -> URL {
+    func codexComposerURL(instruction: String? = nil) async throws -> URL {
         let handoff = try await aiHandoffText()
+        let suffix = instruction.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? ""
         var link = URLComponents()
         link.scheme = "codex"
         link.host = "new"
-        link.queryItems = [URLQueryItem(name: "prompt", value: handoff + "\n\n我的修改要求：")]
+        link.queryItems = [URLQueryItem(name: "prompt", value: handoff + "\n\n我的修改要求：" + suffix)]
         // Codex reads application/x-www-form-urlencoded query parameters.
         link.percentEncodedQuery = link.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = link.url else { throw URLError(.badURL) }
@@ -795,6 +801,22 @@ final class WorkspaceModel: ObservableObject {
             let url = try await codexComposerURL()
             _ = try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init())
         } catch { showToast(error.localizedDescription) }
+    }
+
+    func runAICopilot(instruction: String) async {
+        if let app = Self.codexApplication {
+            do {
+                let url = try await codexComposerURL(instruction: instruction)
+                _ = try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init())
+            } catch { showToast(error.localizedDescription) }
+        } else {
+            do {
+                let text = try await aiHandoffText() + "\n\n我的修改要求：\(instruction)"
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                showToast("已复制文稿引用与总编指令，直接粘贴给 AI 即可")
+            } catch { showToast(error.localizedDescription) }
+        }
     }
 
     func copyAIHandoff() async {
@@ -991,6 +1013,128 @@ final class WorkspaceModel: ObservableObject {
         currentDoc.coverCrop = name.isEmpty ? nil : crop
         scheduleAutoSave()
         showToast(name.isEmpty ? "已移除文章封面" : "已更新文章封面与裁剪取景")
+    }
+
+    func frameLocalAsset(name: String, style: String) async {
+        guard !currentDoc.id.isEmpty else { return }
+        let articleID = currentDoc.id
+        showToast("正在生成大片包装图…")
+        do {
+            let result = try await backend.frameAsset(articleId: articleID, name: name, style: style)
+            guard currentDoc.id == articleID else { return }
+            currentDoc.revision = result.doc.revision
+            currentDoc.assets = result.doc.assets
+            if let img = await backend.loadAssetImage(articleId: articleID, name: result.assetName) {
+                imageCache[result.assetName] = img
+            }
+            editor.updateWebAssets(articleId: articleID, assets: result.doc.assets ?? [])
+            showToast("已生成「\(result.assetName)」，点击即可插入正文")
+        } catch {
+            showToast("包装失败：\(error.localizedDescription)")
+        }
+    }
+
+    func isAssetReferencedInBody(_ name: String) -> Bool {
+        let md = currentMarkdownForInspection()
+        return md.contains("(\(name))") || md.contains("(<\(name)>)")
+    }
+
+    func deleteLocalAsset(_ name: String, skipConfirm: Bool = false) async {
+        guard !currentDoc.id.isEmpty else { return }
+        let articleID = currentDoc.id
+        let usedInBody = isAssetReferencedInBody(name)
+        let isCover = currentDoc.cover == name
+        if !skipConfirm {
+            let alert = NSAlert()
+            alert.messageText = "确定删除素材「\(name)」吗？"
+            if usedInBody || isCover {
+                alert.informativeText = "这张图片当前正被\(isCover ? "封面" : "")\(isCover && usedInBody ? "和" : "")\(usedInBody ? "正文" : "")引用，删除后对应位置将无法显示图片。"
+            } else {
+                alert.informativeText = "该图片未在正文或封面中使用，删除后不可恢复。"
+            }
+            alert.addButton(withTitle: "删除")
+            alert.addButton(withTitle: "取消")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        guard await saveNow(auto: true) else { return }
+        do {
+            let updated = try await backend.deleteAsset(articleId: articleID, name: name)
+            guard currentDoc.id == articleID else { return }
+            currentDoc.revision = updated.revision
+            currentDoc.assets = updated.assets
+            currentDoc.cover = updated.cover
+            currentDoc.coverCrop = updated.coverCrop
+            imageCache.removeValue(forKey: name)
+            editor.updateWebAssets(articleId: articleID, assets: updated.assets ?? [])
+            showToast("已删除图片：\(name)")
+        } catch {
+            showToast("删除失败：\(error.localizedDescription)")
+        }
+    }
+
+    func promptRenameLocalAsset(_ oldName: String) {
+        let alert = NSAlert()
+        alert.messageText = "重命名图片素材"
+        alert.informativeText = "重命名后会自动同步更新正文与封面中的所有引用。"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        field.stringValue = oldName
+        alert.accessoryView = field
+        alert.addButton(withTitle: "重命名")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let nextName = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !nextName.isEmpty, nextName != oldName else { return }
+        Task { await renameLocalAsset(oldName: oldName, newName: nextName) }
+    }
+
+    func renameLocalAsset(oldName: String, newName: String) async {
+        guard !currentDoc.id.isEmpty else { return }
+        let articleID = currentDoc.id
+        guard await saveNow(auto: true) else { return }
+        do {
+            let updated = try await backend.renameAsset(articleId: articleID, oldName: oldName, newName: newName)
+            guard currentDoc.id == articleID else { return }
+            let finalName = updated.assets?.first(where: { !Set(currentDoc.assets ?? []).contains($0) }) ?? newName
+            if let img = imageCache.removeValue(forKey: oldName) {
+                imageCache[finalName] = img
+            }
+            isLoadingArticle = true
+            currentDoc = updated
+            sourceMarkdown = updated.markdown
+            isLoadingArticle = false
+            editor.loadMarkdown(
+                updated.markdown,
+                theme: activeTheme,
+                articleId: updated.id,
+                assets: updated.assets ?? [],
+                webOptions: webRenderOptions,
+                resetHistory: false
+            ) { [weak self] src in self?.imageCache[src] }
+            if editorMode == 2 { await refreshPreview() }
+            showToast("已重命名为「\(finalName)」并同步正文引用")
+        } catch {
+            showToast("重命名失败：\(error.localizedDescription)")
+        }
+    }
+
+    func cleanUnusedLocalAssets() async {
+        let unused = (currentDoc.assets ?? []).filter { name in
+            currentDoc.cover != name && !isAssetReferencedInBody(name)
+        }
+        guard !unused.isEmpty else {
+            showToast("所有本机图片均已被引用")
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "清理 \(unused.count) 张未引用图片？"
+        alert.informativeText = "将删除未在正文和封面中使用的本机图片，删除后不可恢复。"
+        alert.addButton(withTitle: "清理")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        for name in unused {
+            await deleteLocalAsset(name, skipConfirm: true)
+        }
+        showToast("已清理 \(unused.count) 张未引用图片")
     }
 
     func insertExistingAsset(_ name: String) {
@@ -1347,7 +1491,7 @@ final class WorkspaceModel: ObservableObject {
     func syncToWechatDraft(retryNonPublic: Bool = false) async {
         guard !currentDoc.id.isEmpty else { return }
         guard !(currentDoc.cover ?? "").isEmpty else {
-            showToast("请先点击顶部「封面」选择图片后再同步到微信")
+            showToast("请先在「发行台」左侧或顶部「···」菜单中选择封面图后再同步")
             return
         }
         isSyncingDraft = true
@@ -1552,48 +1696,62 @@ struct NativeEditorView: View {
         .sheet(isPresented: $model.showHistorySheet) {
             HistoryTimelineSheet(model: model)
         }
+        .sheet(isPresented: $model.showAISheet) {
+            AICopilotSheet(model: model)
+        }
+        .sheet(isPresented: $model.showBlueprintSheet) {
+            StarterBlueprintSheet(model: model)
+        }
     }
 
     private func topToolbar(compact: Bool) -> some View {
         ZStack {
             ToolbarWindowDragArea()
 
-            HStack(spacing: compact ? 5 : 10) {
+            HStack(spacing: compact ? 6 : 12) {
                 // Align cleanly right after the vertically-centered macOS traffic lights
                 Spacer().frame(width: 72)
 
                 PagesToolbarCapsule {
-                    PagesToolbarIconButton(icon: "sidebar.left", active: model.showLeftSidebar, helpText: "显示或隐藏左侧栏") {
+                    PagesToolbarIconButton(icon: "sidebar.left", active: model.showLeftSidebar, helpText: "显示或隐藏文稿库") {
                         model.focusMode = false
                         model.showLeftSidebar.toggle()
                     }
-                    PagesToolbarIconButton(icon: "square.and.pencil", helpText: "新建文稿 (⌘N)") {
-                        Task { await model.createNewArticle() }
+                    Menu {
+                        Button("新建空白文稿 (⌘N)", systemImage: "doc.badge.plus") {
+                            Task { await model.createNewArticle() }
+                        }
+                        Button("从骨架起稿…", systemImage: "rectangle.3.group") {
+                            model.showBlueprintSheet = true
+                        }
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(0.72))
+                            .frame(width: 28, height: 26)
+                            .contentShape(Rectangle())
                     }
-                    Divider().frame(height: 14)
-                    PagesToolbarIconButton(icon: "arrow.uturn.backward", active: false, helpText: "撤销 (⌘Z)") {
-                        model.editor.undo()
-                    }
-                    .disabled(model.editorMode != 0 || !model.editor.canUndo)
-                    PagesToolbarIconButton(icon: "arrow.uturn.forward", active: false, helpText: "重做 (⇧⌘Z)") {
-                        model.editor.redo()
-                    }
-                    .disabled(model.editorMode != 0 || !model.editor.canRedo)
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.pagesHit)
+                    .fixedSize()
+                    .help("新建空白文稿或从文章骨架起稿")
                 }
 
-                VStack(alignment: .leading, spacing: 1) {
+                // Quiet manuscript title + live status dot
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text(model.currentDoc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名文章" : model.currentDoc.title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                     if model.saveStatus == "保存失败" {
                         Button {
                             Task { await model.saveNow(auto: false) }
                         } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "exclamationmark.circle.fill")
-                                    .font(.system(size: 9.5))
-                                Text("保存失败 · 点此重试")
-                                    .font(.system(size: 10.5, weight: .medium))
+                            HStack(spacing: 4) {
+                                Circle().fill(Color.red).frame(width: 5.5, height: 5.5)
+                                Text("保存失败 · 点击重试")
+                                    .font(.system(size: 10, weight: .medium))
                             }
                             .foregroundStyle(.red)
                             .lineLimit(1)
@@ -1601,162 +1759,100 @@ struct NativeEditorView: View {
                         .buttonStyle(.pagesHit)
                         .help(model.lastSaveError ?? "保存失败，点击重试")
                     } else {
-                        Text(model.saveStatus)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        HStack(spacing: 4.5) {
+                            Circle()
+                                .fill(model.hasUnsavedChanges ? Color.orange.opacity(0.85) : PagesTheme.amber.opacity(0.85))
+                                .frame(width: 5, height: 5)
+                            Text(model.saveStatus)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
                 }
-                .frame(maxWidth: 210, alignment: .leading)
+                .frame(maxWidth: compact ? 150 : 210, alignment: .leading)
 
                 Spacer(minLength: 0)
 
-                HStack(spacing: 8) {
-                    PagesPillTabs(
-                        items: [(0, "编辑"), (1, "源码"), (2, compact ? "预览" : "手机预览")],
-                        selection: Binding(
-                            get: { model.editorMode },
-                            set: { next in Task { await model.switchEditorMode(to: next) } }
-                        ),
-                        useAmber: true,
-                        compact: true
-                    )
-                    .frame(width: compact ? 166 : 186, height: 32)
+                // Center: Pure 3-stage flow switcher (Write / Source / Mobile Preview)
+                PagesPillTabs(
+                    items: [(0, "写作"), (1, "源码"), (2, "预览")],
+                    selection: Binding(
+                        get: { model.editorMode },
+                        set: { next in Task { await model.switchEditorMode(to: next) } }
+                    ),
+                    compact: true
+                )
+                .frame(width: 156, height: 30)
 
+                Spacer(minLength: 0)
+
+                // Right: Whisper-quiet utilities + single prominent Obsidian Ink CTA
+                HStack(spacing: 8) {
                     PagesToolbarCapsule {
-                        PagesToolbarIconButton(icon: "photo.badge.plus", helpText: "上传并插入图片") {
+                        PagesToolbarIconButton(icon: "photo.badge.plus", helpText: "插入图片") {
                             model.pickAndUploadImage()
-                        }
-                        PagesToolbarIconButton(icon: "link", helpText: "插入超链接 (⌘K)") {
-                            model.showHyperlinkSheet = true
                         }
                         PagesToolbarIconButton(icon: "magnifyingglass", helpText: "查找与替换 (⌘F)") {
                             model.openFindInterface()
                         }
-                    }
-                }
-
-                Spacer(minLength: 0)
-
-                PagesToolbarCapsule {
-                    Menu {
-                        ForEach([0.9, 1.0, 1.1, 1.25, 1.5], id: \.self) { z in
-                            Button("\(Int(round(z * 100)))%") {
-                                model.zoom = CGFloat(z)
+                        Menu {
+                            Button("设置封面与裁切…", systemImage: "photo") { model.showCoverSheet = true }
+                            Button("出版前检视（体检）…", systemImage: "checklist") { model.showPreflightSheet = true }
+                            Button("历史版本与对比…", systemImage: "clock.arrow.circlepath") { model.showHistorySheet = true }
+                            Divider()
+                            Button("插入超链接 (⌘K)", systemImage: "link") { model.showHyperlinkSheet = true }
+                            Menu("画布缩放 (\(Int(round(model.zoom * 100)))%)") {
+                                ForEach([0.9, 1.0, 1.1, 1.25, 1.5], id: \.self) { z in
+                                    Button("\(Int(round(z * 100)))%") { model.zoom = CGFloat(z) }
+                                }
                             }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(Color.primary.opacity(0.72))
+                                .frame(width: 28, height: 26)
+                                .contentShape(Rectangle())
                         }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Text("\(Int(round(model.zoom * 100)))%")
-                                .font(.system(size: 12, weight: .medium))
-                                .monospacedDigit()
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 6)
+                        .menuStyle(.button)
+                        .menuIndicator(.hidden)
+                        .buttonStyle(.pagesHit)
+                        .fixedSize()
+                        .help("封面、检视、历史与缩放")
                     }
-                    .menuStyle(.button)
-                    .menuIndicator(.hidden)
-                    .buttonStyle(.pagesHit)
-                    .fixedSize()
-                    .pagesCursor(.pointingHand)
-                    .help("画布缩放比例")
 
-                    Divider().frame(height: 14)
-
-                    Button {
-                        model.showCoverSheet = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            if let cover = model.currentDoc.cover, let img = model.imageCache[cover] {
-                                Image(nsImage: img)
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fill)
-                                    .frame(width: 20, height: 13)
-                                    .clipped()
-                                    .clipShape(RoundedRectangle(cornerRadius: 2))
-                            } else {
-                                Image(systemName: "photo")
-                                    .font(.system(size: 12))
-                            }
-                            if !compact { Text("封面").font(.system(size: 12, weight: .medium)) }
+                    PagesToolbarCapsule {
+                        PagesToolbarIconButton(
+                            icon: model.focusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                            active: model.focusMode,
+                            helpText: "专注模式 (⌘\\)"
+                        ) {
+                            model.toggleFocusMode()
                         }
-                        .padding(.horizontal, compact ? 5 : 7)
-                        .frame(minWidth: 28, minHeight: 28)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.pagesHit)
-                    .accessibilityLabel("设置封面")
-                    .help("设置 2.35:1 与 1:1 文章封面")
-
-                    Button {
-                        model.showPreflightSheet = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "checklist")
-                                .font(.system(size: 12))
-                            if !compact { Text("体检").font(.system(size: 12, weight: .medium)) }
+                        PagesToolbarIconButton(icon: "sidebar.right", active: model.showRightInspector, helpText: "排版与文稿面板") {
+                            model.focusMode = false
+                            model.showRightInspector.toggle()
                         }
-                        .padding(.horizontal, compact ? 5 : 7)
-                        .frame(minWidth: 28, minHeight: 28)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.pagesHit)
-                    .accessibilityLabel("推文排版体检")
-                    .help("推文排版体检 (⌘⇧K)")
 
-                    Divider().frame(height: 14)
-
-                    Button {
-                        model.showHistorySheet = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "clock.arrow.circlepath")
-                                .font(.system(size: 12))
-                            if !compact { Text("历史").font(.system(size: 12, weight: .medium)) }
-                        }
-                        .padding(.horizontal, compact ? 5 : 7)
-                        .frame(minWidth: 28, minHeight: 28)
-                        .contentShape(Rectangle())
+                    Button("发行台", systemImage: "paperplane") {
+                        model.showPublishSheet = true
                     }
-                    .buttonStyle(.pagesHit)
-                    .accessibilityLabel("浏览历史记录")
-                    .help("浏览历史记录与版本对比 (⌘⇧H)")
+                    .editorActionStyle(prominent: true)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help("预览封面、检视并同步到公众号草稿箱 (⌘⇧P)")
                 }
-                .fixedSize(horizontal: true, vertical: false)
-
-                PagesToolbarCapsule {
-                    PagesToolbarIconButton(
-                        icon: model.focusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                        active: model.focusMode,
-                        helpText: "专注写作模式 (⌘\\)"
-                    ) {
-                        model.toggleFocusMode()
-                    }
-                    PagesToolbarIconButton(icon: "sidebar.right", active: model.showRightInspector, helpText: "显示或隐藏右侧检查器") {
-                        model.focusMode = false
-                        model.showRightInspector.toggle()
-                    }
-                }
-
-                Button("上传草稿", systemImage: "square.and.arrow.up") {
-                    model.showPublishSheet = true
-                }
-                .editorActionStyle(prominent: true)
-                .fixedSize(horizontal: true, vertical: false)
-                .help("上传至微信公众号草稿箱 (⌘⇧P)")
             }
             .padding(.horizontal, 14)
         }
-        .frame(height: 52)
+        .frame(height: 50)
         .background(PagesTheme.sidebarSurface)
     }
 
     private var centerCanvas: some View {
         VStack(spacing: 0) {
             canvasSurface
-            Divider()
+            Divider().opacity(0.45)
             canvasStatusBar
         }
     }
@@ -1784,7 +1880,20 @@ struct NativeEditorView: View {
                     .padding(.vertical, 8)
                     .background(PagesTheme.amberSoft)
                 }
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if model.editorMode == 0 && model.mobileViewport {
+                        HStack(spacing: 6) {
+                            Image(systemName: "iphone")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("微信手机阅读列宽 · 414px")
+                                .font(.system(size: 10, weight: .medium))
+                            Spacer()
+                            Text("建议单段 ≤ 4 行")
+                                .font(.system(size: 10))
+                        }
+                        .foregroundStyle(PagesTheme.amberText.opacity(0.85))
+                        .padding(.bottom, 4)
+                    }
                     TextField("输入文章标题", text: Binding(
                         get: { model.currentDoc.title },
                         set: {
@@ -1795,7 +1904,8 @@ struct NativeEditorView: View {
                     ), axis: .vertical)
                         .textFieldStyle(.plain)
                         .lineLimit(1...3)
-                        .font(.system(size: 28, weight: .semibold))
+                        .font(.system(size: model.mobileViewport ? 22 : 28, weight: .bold))
+                        .foregroundStyle(model.editorMode == 0 ? Color(red: 0.11, green: 0.10, blue: 0.09) : Color.primary)
                     HStack(spacing: 10) {
                         TextField("作者署名", text: Binding(
                             get: { model.currentDoc.author ?? "" },
@@ -1806,21 +1916,41 @@ struct NativeEditorView: View {
                             }
                         ))
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13))
+                        .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: 160)
                         Spacer()
-                        Button("文稿设置", systemImage: "slider.horizontal.3") {
+                        if model.editorMode == 0 {
+                            Button {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                    model.mobileViewport.toggle()
+                                }
+                            } label: {
+                                Label(model.mobileViewport ? "手机列宽" : "桌面画布", systemImage: model.mobileViewport ? "iphone" : "macwindow")
+                            }
+                            .editorActionStyle(model.mobileViewport ? .accent : .secondary)
+                            .controlSize(.small)
+                            .help("在宽幅写作画布与真实手机 414px 阅读列宽之间切换")
+                        }
+
+                        Button {
                             model.showRightInspector = true
                             model.rightTab = 1
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .editorControlSurface(.subtle, compact: true, iconOnly: true)
                         }
-                        .editorActionStyle()
-                        .controlSize(.small)
+                        .buttonStyle(.pagesHit)
+                        .accessibilityLabel("文稿设置")
+                        .help("文稿设置与摘要")
                     }
-                    Divider().opacity(0.6)
+                    Rectangle()
+                        .fill(PagesTheme.hairline)
+                        .frame(height: 0.75)
+                        .padding(.top, 2)
                 }
-                .padding(.leading, model.editorMode == 0 ? 64 : 44)
-                .padding(.trailing, 32)
+                .padding(.leading, model.editorMode == 0 ? (model.mobileViewport ? 44 : 64) : 44)
+                .padding(.trailing, model.mobileViewport ? 22 : 36)
                 .padding(.top, 28)
                 .padding(.bottom, 8)
 
@@ -1845,13 +1975,13 @@ struct NativeEditorView: View {
                     }
                 }
             }
-            .frame(maxWidth: 740, maxHeight: .infinity)
-            .background(model.editorMode == 0 ? Color.white : Color(nsColor: .textBackgroundColor))
+            .frame(maxWidth: model.mobileViewport ? 430 : 720, maxHeight: .infinity)
+            .background(model.editorMode == 0 ? PagesTheme.paperLight : Color(nsColor: .textBackgroundColor))
             .environment(\.colorScheme, model.editorMode == 0 ? .light : systemColorScheme)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(PagesTheme.hairline, lineWidth: 0.75))
-            .shadow(color: .black.opacity(0.09), radius: 18, y: 6)
-            .padding(.top, 20)
+            .clipShape(RoundedRectangle(cornerRadius: model.mobileViewport ? 22 : 12))
+            .overlay(RoundedRectangle(cornerRadius: model.mobileViewport ? 22 : 12).stroke(PagesTheme.hairline, lineWidth: 0.75))
+            .shadow(color: .black.opacity(0.065), radius: 24, y: 8)
+            .padding(.top, 18)
             .padding(.bottom, 12)
             .padding(.horizontal, 20)
             .opacity(model.editorMode == 2 ? 0 : 1)
@@ -1919,8 +2049,8 @@ struct NativeEditorView: View {
             Button {
                 showWordCountPopover.toggle()
             } label: {
-                Text("\(model.editor.wordCount) 字 · 约 \(mins) 分钟")
-                    .font(.system(size: 11.5, weight: .medium))
+                Text("\(model.editor.wordCount) 字 · 约 \(mins) 分钟阅读")
+                    .font(.system(size: 11, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
@@ -1954,30 +2084,35 @@ struct NativeEditorView: View {
 
             Spacer(minLength: 4)
 
-            if WorkspaceModel.codexApplication != nil {
-                Button("用 Codex") { Task { await model.continueInCodex() } }
-                    .editorActionStyle()
-                    .controlSize(.small)
-                    .accessibilityLabel("在 Codex 中继续")
-                    .help("在 Codex 新对话中带入当前文稿引用，补充要求后发送")
-            } else {
-                Button("交给 AI") { Task { await model.copyAIHandoff() } }
-                    .editorActionStyle()
-                    .controlSize(.small)
-                    .help("复制可在本机 AI 客户端使用的文稿引用")
-            }
-            Button("复制标题") { model.copyTitle() }
-                .editorActionStyle()
-                .controlSize(.small)
-            Button("复制微信正文", systemImage: "doc.on.doc") {
-                Task { await model.copyWechatRichHTML() }
+            Button {
+                model.showAISheet = true
+            } label: {
+                Label("AI 副总编 · ⌘J", systemImage: "sparkles")
             }
             .editorActionStyle()
             .controlSize(.small)
+            .accessibilityLabel("唤起 AI 副总编")
+            .help("唤起 AI 副总编（⌘J）：标题打磨、手机节奏精修、衍生贴图版与口播稿")
+
+            Menu {
+                Button("复制微信富文本正文", systemImage: "doc.on.doc") { Task { await model.copyWechatRichHTML() } }
+                Button("仅复制文章标题", systemImage: "textformat") { model.copyTitle() }
+                Divider()
+                Button("导出 Markdown 文件…", systemImage: "square.and.arrow.down") { Task { await model.exportMarkdownFile() } }
+                Button("导出独立 HTML…", systemImage: "chevron.left.forwardslash.chevron.right") { Task { await model.exportHTMLFile() } }
+            } label: {
+                Label("复制 / 导出", systemImage: "doc.on.doc")
+                    .editorControlSurface(.secondary, compact: true)
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.pagesHit)
+            .fixedSize()
+            .help("复制微信富文本、标题或导出文件")
         }
         .lineLimit(1)
         .padding(.horizontal, 16)
-        .padding(.vertical, 5)
+        .padding(.vertical, 6)
         .background(PagesTheme.sidebarSurface)
     }
 }

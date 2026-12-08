@@ -126,8 +126,8 @@ export function createServer(runtime = createRuntime(), openSetup = openAccountS
       if (url.pathname==='/api/articles/import' && req.method==='POST') {
         return json(res,201,await studio.importMarkdown(await readObject(req)));
       }
-      const [,idEncoded,action,nameEncoded] = url.pathname.match(/^\/api\/articles\/([^/]+)(?:\/(assets|duplicate|preview|draft|publish|status|mobile-preview)(?:\/([^/]+))?)?$/) || [];
-      if (!idEncoded || nameEncoded && action!=='assets') throw failure(404,'接口不存在');
+      const [,idEncoded,action,nameEncoded,subAction] = url.pathname.match(/^\/api\/articles\/([^/]+)(?:\/(assets|duplicate|preview|draft|publish|status|mobile-preview)(?:\/([^/]+)(?:\/(frame))?)?)?$/) || [];
+      if (!idEncoded || (nameEncoded && action!=='assets') || (subAction && action!=='assets')) throw failure(404,'接口不存在');
       const id=decodeURIComponent(idEncoded);
       if (!action && req.method==='GET') return json(res,200,await studio.get(id));
       if (!action && req.method==='DELETE') return json(res,200,await studio.remove(id));
@@ -139,7 +139,18 @@ export function createServer(runtime = createRuntime(), openSetup = openAccountS
       }
       if (action==='assets') {
         if (req.method==='POST' && !nameEncoded) return json(res,201,await studio.addAsset(id,url.searchParams.get('name'),await readBody(req,20*1024*1024)));
-        if (req.method==='GET' && nameEncoded) {
+        if (req.method==='POST' && nameEncoded && subAction==='frame') {
+          const body = await readObject(req);
+          return json(res,201,await studio.frameAsset(id, decodeURIComponent(nameEncoded), body.style || 'editorial'));
+        }
+        if (req.method==='DELETE' && nameEncoded && !subAction) {
+          return json(res,200,await studio.deleteAsset(id, decodeURIComponent(nameEncoded)));
+        }
+        if (req.method==='PATCH' && nameEncoded && !subAction) {
+          const body = await readObject(req);
+          return json(res,200,await studio.renameAsset(id, decodeURIComponent(nameEncoded), body.newName));
+        }
+        if (req.method==='GET' && nameEncoded && !subAction) {
           const asset=await studio.asset(id,decodeURIComponent(nameEncoded));
           res.setHeader('Content-Type',asset.mime); res.end(asset.buffer); return;
         }

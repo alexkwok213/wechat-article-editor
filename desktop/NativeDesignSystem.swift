@@ -1,78 +1,215 @@
 import SwiftUI
 
 enum PagesTheme {
-    // Apple Pages signature warm amber for inspector & active highlights
-    static let amber = Color(red: 0.93, green: 0.54, blue: 0.05)
+    // Editorial Studio palette: warm paper, obsidian ink, and restrained pine accent
+    static let ink = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.95, green: 0.95, blue: 0.94, alpha: 1.0)
+            : NSColor(srgbRed: 0.11, green: 0.10, blue: 0.09, alpha: 1.0)
+    }))
+    static let paperSurface = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.13, green: 0.13, blue: 0.13, alpha: 1.0)
+            : NSColor(srgbRed: 0.988, green: 0.984, blue: 0.973, alpha: 1.0) // #FCFBF8 warm editorial paper
+    }))
+    static let paperLight = Color(red: 0.988, green: 0.984, blue: 0.973)
+
+    // Restrained editorial pine accent (replaces noisy saturated orange everywhere)
+    static let amber = Color(red: 0.12, green: 0.36, blue: 0.30) // #1E5B4C
     static func emphasizedFill(for contrast: ColorSchemeContrast) -> Color {
-        contrast == .increased ? Color(red: 0.60, green: 0.26, blue: 0.0) : amber
+        contrast == .increased
+            ? Color(red: 0.07, green: 0.24, blue: 0.20)
+            : ink
     }
 
     static let amberText = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 1, green: 0.68, blue: 0.30, alpha: 1)
-            : NSColor(srgbRed: 0.56, green: 0.28, blue: 0.02, alpha: 1)
+            ? NSColor(srgbRed: 0.48, green: 0.80, blue: 0.71, alpha: 1)
+            : NSColor(srgbRed: 0.11, green: 0.34, blue: 0.28, alpha: 1)
     }))
     static let amberSoft = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.93, green: 0.54, blue: 0.05, alpha: 0.24)
-            : NSColor(srgbRed: 0.93, green: 0.54, blue: 0.05, alpha: 0.14)
+            ? NSColor(srgbRed: 0.48, green: 0.80, blue: 0.71, alpha: 0.16)
+            : NSColor(srgbRed: 0.12, green: 0.36, blue: 0.30, alpha: 0.09)
     }))
-    static let wechatGreen = Color(red: 0.13, green: 0.45, blue: 0.36)
-    static let sidebarSurface = Color(nsColor: .windowBackgroundColor)
+    static let subtleSelection = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1.0, alpha: 0.09)
+            : NSColor(srgbRed: 0.11, green: 0.10, blue: 0.09, alpha: 0.065)
+    }))
+    static let wechatGreen = Color(red: 0.12, green: 0.36, blue: 0.30)
+    static let sidebarSurface = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.11, green: 0.11, blue: 0.11, alpha: 1.0)
+            : NSColor(srgbRed: 0.965, green: 0.961, blue: 0.949, alpha: 1.0) // #F6F5F2 warm stone
+    }))
     static let canvasBackdrop = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.12, green: 0.12, blue: 0.13, alpha: 1.0)
-            : NSColor(srgbRed: 0.925, green: 0.928, blue: 0.941, alpha: 1.0)
+            ? NSColor(srgbRed: 0.08, green: 0.08, blue: 0.08, alpha: 1.0)
+            : NSColor(srgbRed: 0.941, green: 0.937, blue: 0.922, alpha: 1.0) // #F0EFEA gallery stone
     }))
-    static let pillTrack = Color.primary.opacity(0.065)
-    static let cardFill = Color(nsColor: .controlBackgroundColor)
+    static let pillTrack = Color.primary.opacity(0.05)
+    static let cardFill = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.16, green: 0.16, blue: 0.16, alpha: 1.0)
+            : NSColor(srgbRed: 0.996, green: 0.994, blue: 0.988, alpha: 1.0)
+    }))
     static let hairline = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 1.0, alpha: 0.14)
-            : NSColor(white: 0.0, alpha: 0.08)
+            ? NSColor(white: 1.0, alpha: 0.10)
+            : NSColor(srgbRed: 0.11, green: 0.10, blue: 0.09, alpha: 0.085)
     }))
+    static let controlBorder = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1.0, alpha: 0.16)
+            : NSColor(srgbRed: 0.11, green: 0.10, blue: 0.09, alpha: 0.13)
+    }))
+    static let controlHoverFill = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1.0, alpha: 0.09)
+            : NSColor(srgbRed: 0.11, green: 0.10, blue: 0.09, alpha: 0.045)
+    }))
+}
+
+enum EditorActionTone {
+    case primary
+    case secondary
+    case accent
+    case subtle
 }
 
 extension View {
     func editorActionStyle(prominent: Bool = false) -> some View {
-        buttonStyle(EditorActionButtonStyle(prominent: prominent))
+        buttonStyle(EditorActionButtonStyle(tone: prominent ? .primary : .secondary))
+    }
+
+    func editorActionStyle(_ tone: EditorActionTone) -> some View {
+        buttonStyle(EditorActionButtonStyle(tone: tone))
+    }
+
+    /// Unified precision keycap surface for Menu labels and custom gesture controls so they are pixel-identical to Buttons.
+    func editorControlSurface(
+        _ tone: EditorActionTone = .secondary,
+        compact: Bool = true,
+        iconOnly: Bool = false,
+        fullWidth: Bool = false
+    ) -> some View {
+        modifier(EditorControlSurfaceModifier(tone: tone, compact: compact, iconOnly: iconOnly, fullWidth: fullWidth))
+    }
+}
+
+private struct EditorControlSurfaceModifier: ViewModifier {
+    let tone: EditorActionTone
+    let compact: Bool
+    let iconOnly: Bool
+    let fullWidth: Bool
+    var isPressed: Bool = false
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        let height: CGFloat = compact ? 26 : 30
+        let radius: CGFloat = compact ? 7 : 8
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let primaryFg = colorScheme == .dark ? Color.black.opacity(0.92) : Color.white
+
+        let fg: Color = {
+            switch tone {
+            case .primary: return primaryFg
+            case .secondary: return Color.primary.opacity(hovering ? 0.98 : 0.86)
+            case .accent: return PagesTheme.amberText
+            case .subtle: return Color.primary.opacity(hovering ? 0.92 : 0.65)
+            }
+        }()
+
+        let bg: Color = {
+            switch tone {
+            case .primary: return PagesTheme.emphasizedFill(for: contrast)
+            case .secondary: return PagesTheme.cardFill
+            case .accent: return PagesTheme.amberSoft
+            case .subtle: return hovering ? PagesTheme.controlHoverFill : Color.clear
+            }
+        }()
+
+        let borderColor: Color = {
+            if contrast == .increased && tone != .primary {
+                return Color.primary.opacity(0.48)
+            }
+            switch tone {
+            case .primary: return Color.primary.opacity(colorScheme == .dark ? 0.15 : 0.08)
+            case .secondary: return hovering ? PagesTheme.controlBorder.opacity(1.35) : PagesTheme.controlBorder
+            case .accent: return PagesTheme.amber.opacity(hovering ? 0.36 : 0.22)
+            case .subtle: return hovering ? PagesTheme.hairline : Color.clear
+            }
+        }()
+
+        let shadowOpacity: Double = {
+            if colorScheme == .dark { return 0 }
+            switch tone {
+            case .primary: return isPressed ? 0.04 : 0.14
+            case .secondary: return isPressed ? 0.01 : 0.055
+            case .accent, .subtle: return 0
+            }
+        }()
+
+        content
+            .font(.system(size: compact ? 11.5 : 12.5, weight: tone == .primary ? .semibold : .medium))
+            .labelStyle(.titleAndIcon)
+            .foregroundStyle(fg)
+            .padding(.horizontal, iconOnly ? 0 : (compact ? 9.5 : 13))
+            .frame(
+                minWidth: iconOnly ? height : nil,
+                maxWidth: fullWidth ? .infinity : nil,
+                minHeight: height,
+                maxHeight: height
+            )
+            .background {
+                shape.fill(bg)
+                if isPressed {
+                    shape.fill(Color.primary.opacity(tone == .primary ? 0.16 : 0.08))
+                } else if hovering && tone != .subtle {
+                    shape.fill(Color.primary.opacity(tone == .primary ? 0.08 : 0.03))
+                }
+            }
+            .overlay {
+                shape.strokeBorder(borderColor, lineWidth: 0.75)
+            }
+            .shadow(color: Color.black.opacity(shadowOpacity), radius: tone == .primary ? 2 : 1.2, y: tone == .primary ? 1 : 0.75)
+            .contentShape(shape)
+            .scaleEffect(isPressed ? 0.985 : 1.0)
+            .animation(.easeOut(duration: 0.1), value: hovering)
+            .animation(.easeOut(duration: 0.08), value: isPressed)
+            .opacity(isEnabled ? 1 : 0.42)
+            .onHover { hovering = isEnabled && $0 }
+            .pagesCursor(.pointingHand)
     }
 }
 
 private struct EditorActionButtonStyle: ButtonStyle {
-    let prominent: Bool
+    let tone: EditorActionTone
 
     func makeBody(configuration: Configuration) -> some View {
-        Appearance(configuration: configuration, prominent: prominent)
+        Appearance(configuration: configuration, tone: tone)
     }
 
     private struct Appearance: View {
         let configuration: Configuration
-        let prominent: Bool
-        @Environment(\.isEnabled) private var isEnabled
+        let tone: EditorActionTone
         @Environment(\.controlSize) private var controlSize
-        @Environment(\.colorSchemeContrast) private var contrast
-        @State private var hovering = false
 
         var body: some View {
             let compact = controlSize == .small || controlSize == .mini
-            let shape = Capsule()
             configuration.label
-                .font(.system(size: compact ? 12 : 13, weight: prominent ? .semibold : .medium))
-                .labelStyle(.titleAndIcon)
-                .foregroundStyle(prominent ? Color.white : Color.primary)
-                .padding(.horizontal, compact ? 9 : 12)
-                .frame(minHeight: compact ? 26 : 32)
-                .background {
-                    shape.fill(prominent ? PagesTheme.emphasizedFill(for: contrast) : PagesTheme.pillTrack)
-                    shape.fill(Color.black.opacity(configuration.isPressed ? 0.16 : (hovering ? 0.05 : 0)))
-                    if contrast == .increased && !prominent {
-                        shape.strokeBorder(Color.primary.opacity(0.48))
-                    }
-                }
-                .contentShape(shape)
-                .opacity(isEnabled ? 1 : 0.44)
-                .onHover { hovering = isEnabled && $0 }
+                .modifier(EditorControlSurfaceModifier(
+                    tone: tone,
+                    compact: compact,
+                    iconOnly: false,
+                    fullWidth: false,
+                    isPressed: configuration.isPressed
+                ))
         }
     }
 }
@@ -90,7 +227,7 @@ struct PagesSidebarMaterial: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
-/// Compact Apple Pages-style top icon navigation bar for the left sidebar (replaces cramped 5-text pill bar).
+/// Compact editorial icon navigation bar for the left sidebar (replaces cramped 5-text pill bar).
 struct PagesSidebarIconTabs: View {
     let items: [(tag: Int, title: String, icon: String)]
     @Binding var selection: Int
@@ -104,21 +241,26 @@ struct PagesSidebarIconTabs: View {
                         selection = item.tag
                     }
                 } label: {
-                    VStack(spacing: 2.5) {
+                    VStack(spacing: 3) {
                         Image(systemName: item.icon)
-                            .font(.system(size: 13, weight: active ? .semibold : .regular))
-                            .foregroundStyle(active ? PagesTheme.amberText : .secondary)
+                            .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+                            .foregroundStyle(active ? Color.primary : Color.secondary.opacity(0.85))
                         Text(item.title)
                             .font(.system(size: 9.5, weight: active ? .semibold : .regular))
-                            .foregroundStyle(active ? PagesTheme.amberText : .secondary)
+                            .foregroundStyle(active ? Color.primary : Color.secondary.opacity(0.85))
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 6)
                     .background(
-                        RoundedRectangle(cornerRadius: 7)
-                            .fill(active ? PagesTheme.amberSoft : Color.clear)
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(active ? PagesTheme.cardFill : Color.clear)
+                            .shadow(color: active ? Color.black.opacity(0.05) : .clear, radius: 2, y: 1)
                     )
-                    .contentShape(RoundedRectangle(cornerRadius: 7))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(active ? PagesTheme.hairline : Color.clear, lineWidth: 0.6)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.pagesHit)
                 .help(item.title)
@@ -230,7 +372,7 @@ struct EditorColorWell: NSViewRepresentable {
     }
 }
 
-/// Apple Pages-style capsule segmented switcher (warm amber or elevated pill, zero harsh blue).
+/// Quiet editorial segmented switcher: elevated paper keycap on subtle track, zero visual noise.
 struct PagesPillTabs: View {
     let items: [(tag: Int, title: String)]
     @Binding var selection: Int
@@ -241,6 +383,8 @@ struct PagesPillTabs: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let outerShape = RoundedRectangle(cornerRadius: compact ? 8 : 9, style: .continuous)
+        let innerShape = RoundedRectangle(cornerRadius: compact ? 6 : 7, style: .continuous)
         HStack(spacing: 2) {
             ForEach(items, id: \.tag) { item in
                 let active = selection == item.tag
@@ -249,48 +393,52 @@ struct PagesPillTabs: View {
                         selection = item.tag
                     }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         if let icon = icons[item.tag] {
                             Image(systemName: icon)
                         }
                         Text(item.title)
                     }
                     .lineLimit(1)
-                    .font(.system(size: compact ? 12 : 13, weight: active ? .semibold : .medium))
-                    .foregroundStyle(active ? (useAmber ? Color.white : Color.primary) : Color.secondary)
-                    .frame(maxWidth: .infinity, minHeight: icons.isEmpty ? (compact ? 25 : 28) : 32)
-                    .padding(.horizontal, compact ? 4 : 8)
+                    .font(.system(size: compact ? 11.5 : 12.5, weight: active ? .semibold : .medium))
+                    .foregroundStyle(active ? Color.primary : Color.secondary)
+                    .frame(maxWidth: .infinity, minHeight: icons.isEmpty ? (compact ? 24 : 26) : 30)
+                    .padding(.horizontal, compact ? 5 : 8)
                     .background(
-                        Capsule()
-                            .fill(active ? (useAmber ? PagesTheme.emphasizedFill(for: contrast) : (icons.isEmpty ? PagesTheme.cardFill : PagesTheme.amberSoft)) : Color.primary.opacity(0.001))
+                        innerShape
+                            .fill(active ? PagesTheme.cardFill : Color.primary.opacity(0.001))
+                            .shadow(color: active ? Color.black.opacity(0.055) : .clear, radius: 1.8, y: 0.8)
                             .overlay {
-                                if active && contrast == .increased {
-                                    Capsule().strokeBorder(Color.primary.opacity(0.55))
+                                if active {
+                                    innerShape.strokeBorder(contrast == .increased ? Color.primary.opacity(0.55) : PagesTheme.controlBorder, lineWidth: 0.65)
                                 }
                             }
                     )
-                    .contentShape(Capsule())
+                    .contentShape(innerShape)
                 }
                 .buttonStyle(.pagesHit)
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .padding(3)
-        .background(Capsule().fill(PagesTheme.pillTrack))
-        .contentShape(Capsule())
+        .background(outerShape.fill(PagesTheme.pillTrack))
+        .overlay(outerShape.strokeBorder(PagesTheme.hairline, lineWidth: 0.6))
+        .contentShape(outerShape)
     }
 }
 
-/// Groups related title-bar commands on the same quiet track as the sidebar tabs.
+/// Groups related title-bar commands on a whisper-quiet precision track.
 struct PagesToolbarCapsule<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        HStack(spacing: 1) { content() }
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        HStack(spacing: 2) { content() }
             .padding(.horizontal, 3)
-            .frame(height: 32)
-            .background(Capsule().fill(PagesTheme.pillTrack))
-            .contentShape(Capsule())
+            .frame(height: 30)
+            .background(shape.fill(PagesTheme.pillTrack))
+            .overlay(shape.strokeBorder(PagesTheme.hairline, lineWidth: 0.6))
+            .contentShape(shape)
     }
 }
 
@@ -316,16 +464,23 @@ struct PagesToolbarIconButton: View {
     @State private var hovering = false
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(active ? PagesTheme.amberText : Color.primary.opacity(0.82))
-                .frame(width: 30, height: 28)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(active ? Color.primary : Color.primary.opacity(hovering ? 0.92 : 0.68))
+                .frame(width: 28, height: 24)
                 .background {
-                    Capsule().fill(active ? PagesTheme.amberSoft : .clear)
-                    Capsule().fill(Color.primary.opacity(hovering && isEnabled ? 0.065 : 0))
+                    shape.fill(active ? PagesTheme.cardFill : .clear)
+                    shape.fill(Color.primary.opacity(hovering && isEnabled && !active ? 0.05 : 0))
                 }
-                .contentShape(Rectangle())
+                .overlay {
+                    if active {
+                        shape.strokeBorder(PagesTheme.controlBorder, lineWidth: 0.6)
+                    }
+                }
+                .shadow(color: active ? Color.black.opacity(0.05) : .clear, radius: 1.5, y: 0.5)
+                .contentShape(shape)
         }
         .buttonStyle(.pagesHit)
         .onHover { hovering = $0 }
@@ -342,12 +497,12 @@ struct PagesSectionHeader: View {
     var body: some View {
         HStack {
             Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
             Spacer()
             if let trailing {
                 Text(trailing)
-                    .font(.system(size: 11))
+                    .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
@@ -355,7 +510,7 @@ struct PagesSectionHeader: View {
     }
 }
 
-/// Apple Pages-style secondary inspector tab bar (e.g. 样式 | 布局 | 插入) with warm amber underline.
+/// Minimal editorial secondary tab bar with crisp ink underline.
 struct PagesSubTabBar: View {
     let items: [(tag: Int, title: String)]
     @Binding var selection: Int
@@ -369,17 +524,17 @@ struct PagesSubTabBar: View {
                         selection = item.tag
                     }
                 } label: {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 5) {
                         Text(item.title)
-                            .font(.system(size: 12, weight: active ? .semibold : .regular))
-                            .foregroundStyle(active ? PagesTheme.amberText : .secondary)
+                            .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                            .foregroundStyle(active ? Color.primary : .secondary)
                             .frame(maxWidth: .infinity)
                         Rectangle()
-                            .fill(active ? PagesTheme.amber : Color.clear)
-                            .frame(height: 2)
+                            .fill(active ? PagesTheme.ink : Color.clear)
+                            .frame(height: 1.5)
                             .clipShape(Capsule())
                     }
-                    .padding(.top, 8)
+                    .padding(.top, 6)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.pagesHit)
@@ -388,7 +543,7 @@ struct PagesSubTabBar: View {
         }
         .padding(.horizontal, 12)
         .overlay(alignment: .bottom) {
-            Divider().opacity(0.6)
+            Divider().opacity(0.5)
         }
     }
 }
@@ -716,7 +871,40 @@ struct EffectMiniPreview: View {
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.primary.opacity(0.08), lineWidth: 0.6))
 
             Group {
-                if id == "pilltitle" {
+                if id == "terminal" {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 2) {
+                            Circle().fill(Color.red.opacity(0.85)).frame(width: 3, height: 3)
+                            Circle().fill(Color.yellow.opacity(0.85)).frame(width: 3, height: 3)
+                            Circle().fill(Color.green.opacity(0.85)).frame(width: 3, height: 3)
+                            Spacer()
+                        }
+                        RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.85)).frame(width: 24, height: 2)
+                        RoundedRectangle(cornerRadius: 1).fill(Color.green.opacity(0.85)).frame(width: 18, height: 2)
+                    }
+                    .padding(4)
+                    .frame(width: 38, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(Color(red: 0.11, green: 0.11, blue: 0.12)))
+                } else if id == "benchmark" {
+                    VStack(alignment: .leading, spacing: 3.5) {
+                        Capsule().fill(accent).frame(width: 32, height: 4.5)
+                        Capsule().fill(Color.secondary.opacity(0.45)).frame(width: 24, height: 3.5)
+                        Capsule().fill(Color.secondary.opacity(0.28)).frame(width: 18, height: 3.5)
+                    }
+                    .frame(width: 36, alignment: .leading)
+                } else if id == "curtain" {
+                    HStack(spacing: 1) {
+                        RoundedRectangle(cornerRadius: 2).fill(Color(red: 0.14, green: 0.13, blue: 0.12)).frame(width: 17, height: 22)
+                        RoundedRectangle(cornerRadius: 2).fill(Color(red: 0.14, green: 0.13, blue: 0.12)).frame(width: 17, height: 22)
+                    }
+                    .overlay(Text("✦").font(.system(size: 8)).foregroundStyle(.white))
+                } else if id == "beforeafter" {
+                    HStack(spacing: 2) {
+                        RoundedRectangle(cornerRadius: 2.5).fill(Color.secondary.opacity(0.22)).frame(width: 17, height: 22)
+                        RoundedRectangle(cornerRadius: 2.5).fill(tint).frame(width: 17, height: 22)
+                            .overlay(RoundedRectangle(cornerRadius: 2.5).stroke(accent, lineWidth: 0.9))
+                    }
+                } else if id == "pilltitle" {
                     HStack(spacing: 2.5) {
                         Rectangle().fill(accent.opacity(0.4)).frame(width: 6, height: 1)
                         RoundedRectangle(cornerRadius: 6)

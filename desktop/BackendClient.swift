@@ -603,6 +603,39 @@ class BackendClient: @unchecked Sendable {
         return NSImage(data: data)
     }
 
+    struct FramedAssetResult: Decodable {
+        let doc: ArticleDocument
+        let assetName: String
+    }
+
+    func frameAsset(articleId: String, name: String, style: String) async throws -> FramedAssetResult {
+        let body = try JSONSerialization.data(withJSONObject: ["style": style])
+        let req = try makeRequest(
+            segments: ["api", "articles", articleId, "assets", name, "frame"],
+            method: "POST",
+            body: body
+        )
+        return try await decodeJSON(FramedAssetResult.self, req: req, fallbackError: "截图大片包装失败")
+    }
+
+    func deleteAsset(articleId: String, name: String) async throws -> ArticleDocument {
+        let req = try makeRequest(
+            segments: ["api", "articles", articleId, "assets", name],
+            method: "DELETE"
+        )
+        return try await decodeJSON(ArticleDocument.self, req: req, fallbackError: "删除图片失败")
+    }
+
+    func renameAsset(articleId: String, oldName: String, newName: String) async throws -> ArticleDocument {
+        let body = try JSONSerialization.data(withJSONObject: ["newName": newName])
+        let req = try makeRequest(
+            segments: ["api", "articles", articleId, "assets", oldName],
+            method: "PATCH",
+            body: body
+        )
+        return try await decodeJSON(ArticleDocument.self, req: req, fallbackError: "重命名图片失败")
+    }
+
     // MARK: - WeChat Publish, Drafts, Published & Materials
 
     func syncDraft(id: String, revision: String?, retryNonPublic: Bool = false) async throws -> WechatActionResult {

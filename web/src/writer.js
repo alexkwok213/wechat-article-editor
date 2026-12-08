@@ -281,7 +281,8 @@ window.createDocumentWriter = function ({
         getAssetUrl: assetUrl,
         getAssets,
         renderArticle: render,
-        getOptions: options
+        getOptions: options,
+        onUploadImages
       })
     ],
     editorProps: {

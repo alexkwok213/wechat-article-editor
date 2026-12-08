@@ -55,6 +55,7 @@ struct ArticleTemplateSheet: View {
             .padding(16)
         }
         .frame(width: 472, height: 510)
+        .background(PagesTheme.sidebarSurface)
         .task(id: template.id) { await loadPreview() }
     }
 
@@ -64,6 +65,80 @@ struct ArticleTemplateSheet: View {
             html = try await model.backend.previewTemplate(template).html
         } catch {
             if !Task.isCancelled { errorMessage = error.localizedDescription }
+        }
+    }
+}
+
+// MARK: - Starter Blueprint Gallery Sheet (新建起稿骨架画廊)
+
+struct StarterBlueprintSheet: View {
+    @ObservedObject var model: WorkspaceModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var previewTemplate: ArticleTemplate?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("从文章骨架起稿")
+                        .font(.system(size: 15, weight: .bold))
+                    Text("按内容体裁一键生成开篇结构，排版风格可随时在右侧「刊物风格」切换")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("新建空白稿") {
+                    dismiss()
+                    Task { await model.createNewArticle() }
+                }
+                .editorActionStyle()
+                .controlSize(.small)
+                Button("关闭") { dismiss() }
+                    .editorActionStyle()
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            Divider().opacity(0.5)
+
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(model.catalog?.articleTemplates ?? []) { template in
+                        Button {
+                            previewTemplate = template
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(template.name)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                Text(template.description)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(PagesTheme.cardFill))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(PagesTheme.hairline, lineWidth: 0.75))
+                        }
+                        .buttonStyle(.pagesHit)
+                    }
+                }
+                .padding(18)
+            }
+        }
+        .frame(width: 600, height: 470)
+        .background(PagesTheme.sidebarSurface)
+        .sheet(item: $previewTemplate) { template in
+            ArticleTemplateSheet(model: model, template: template)
         }
     }
 }
@@ -125,6 +200,21 @@ enum PreflightEngine {
             items.append(PreflightItem(level: .warn, message: "检测到中英文/数字间缺空格或多余空行，可点击下方「一键规范化」。"))
         } else {
             items.append(PreflightItem(level: .ok, message: "中英文间距与空行格式整洁。"))
+        }
+
+        // Mobile reading rhythm check: detect dense text walls (>150 chars in a single paragraph)
+        let longParagraphs = markdown
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n\n")
+            .filter { block in
+                let t = block.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !t.isEmpty, !t.hasPrefix("```"), !t.hasPrefix(":::"), !t.hasPrefix("|"), !t.hasPrefix("#") else { return false }
+                return t.count > 150
+            }
+        if !longParagraphs.isEmpty {
+            items.append(PreflightItem(level: .warn, message: "发现 \(longParagraphs.count) 段超过 150 字的长段落（手机屏超过 5 行易产生阅读疲劳），建议拆分短段。"))
+        } else {
+            items.append(PreflightItem(level: .ok, message: "手机端段落呼吸感良好，无大段文字墙。"))
         }
 
         return (items, extCount, needsNorm)
@@ -296,6 +386,8 @@ struct CoverCropSheet: View {
                 } label: {
                     Label("从文件选择…", systemImage: "square.and.arrow.up")
                 }
+                .editorActionStyle()
+                .controlSize(.small)
             }
 
             Divider()
@@ -342,8 +434,8 @@ struct CoverCropSheet: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, minHeight: 150)
-                .background(Color(nsColor: .controlBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .background(RoundedRectangle(cornerRadius: 10).fill(PagesTheme.cardFill))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(PagesTheme.hairline, lineWidth: 0.75))
             }
 
             let assets = model.currentDoc.assets ?? []
@@ -410,6 +502,7 @@ struct CoverCropSheet: View {
         }
         .padding(20)
         .frame(width: 580)
+        .background(PagesTheme.sidebarSurface)
         .onAppear {
             selectedName = model.currentDoc.cover ?? ""
             widePos = model.currentDoc.coverCrop?.wide ?? 50
@@ -418,133 +511,384 @@ struct CoverCropSheet: View {
     }
 }
 
-// MARK: - Publish Sheet (Draft / Publish / Mobile Preview / Status)
+// MARK: - The Press Room (Immersive Publish Sheet: Feed & 1:1 Preview + Preflight + Sync)
 
 struct PublishSheet: View {
     @ObservedObject var model: WorkspaceModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var wxname: String = ""
+    @State private var previewDarkWechat: Bool = false
 
     private let stateLabels: [String: String] = [
-        "local": "尚未同步",
-        "draft": "已同步草稿",
+        "local": "本机草稿",
+        "draft": "已同步草稿箱",
         "submitted": "已提交发表",
         "published": "已发表",
         "failed": "微信处理失败",
         "unknown": "结果待核实",
-        "blocked": "上一版本仍在处理",
-        "retryable": "可以重新同步"
+        "blocked": "上一版本处理中",
+        "retryable": "可重新同步"
     ]
 
+    private var displayTitle: String {
+        let t = model.currentDoc.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? "未命名文章" : t
+    }
+
+    private var displayDigest: String {
+        let d = (model.currentDoc.digest ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !d.isEmpty { return d }
+        let plain = model.currentMarkdownForInspection()
+            .replacingOccurrences(of: #"[#>*`\-\[\]\(\)]"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return plain.isEmpty ? "微信将自动截取正文前段作为摘要展示…" : String(plain.prefix(56))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("上传草稿到公众号").font(.headline)
-                Spacer()
-                Button("关闭") { dismiss() }.editorActionStyle().controlSize(.small)
-            }
+        let md = model.currentMarkdownForInspection()
+        let preflight = PreflightEngine.runChecks(
+            title: model.currentDoc.title,
+            digest: model.currentDoc.digest ?? "",
+            cover: model.currentDoc.cover ?? "",
+            markdown: md
+        )
+        let accountName = model.account?.profile?.name ?? (model.account?.configured == true ? "我的公众号" : "未绑定公众号")
+        let wxBg = previewDarkWechat ? Color(red: 0.08, green: 0.08, blue: 0.09) : Color(red: 0.93, green: 0.93, blue: 0.93)
+        let wxCard = previewDarkWechat ? Color(red: 0.14, green: 0.14, blue: 0.15) : Color.white
+        let wxInk = previewDarkWechat ? Color.white.opacity(0.92) : Color(red: 0.10, green: 0.10, blue: 0.10)
+        let wxSub = previewDarkWechat ? Color.white.opacity(0.55) : Color.black.opacity(0.48)
 
-            Text(model.currentDoc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名文章" : model.currentDoc.title)
-                .font(.title3.weight(.semibold))
-                .lineLimit(2)
-
-            // Account card
+        VStack(spacing: 0) {
+            // Top Press Room Bar
             HStack(spacing: 12) {
-                Circle()
-                    .fill(PagesTheme.amberSoft)
-                    .frame(width: 38, height: 38)
-                    .overlay(
-                        Text(String((model.account?.profile?.name ?? "公").prefix(1)))
-                            .font(.headline)
-                            .foregroundStyle(PagesTheme.amberText)
-                    )
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.account?.profile?.name ?? (model.account?.configured == true ? "已绑定公众号" : "尚未绑定公众号"))
-                        .font(.subheadline.weight(.semibold))
-                    Text(model.account?.configured == true
-                         ? "AppID 尾号 \(model.account?.appIdHint ?? "已配置")"
-                         : "请先在「公众号 → 账号与绑定…」中配置 AppID 与 AppSecret")
-                        .font(.caption)
+                    HStack(spacing: 8) {
+                        Text("发行台")
+                            .font(.system(size: 16, weight: .bold))
+                        Text(stateLabels[model.remoteStatus?.state ?? "local"] ?? "本机草稿")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(PagesTheme.amberText)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(PagesTheme.amberSoft))
+                    }
+                    Text(displayTitle)
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer()
-                Button("刷新资料", systemImage: "arrow.clockwise") {
-                    Task { await model.refreshAccount(forceProfile: true) }
-                }
-                .controlSize(.small)
-                .editorActionStyle()
-                .disabled(model.account?.configured != true)
-            }
-            .padding(12)
-            .background(Color(nsColor: .controlBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-
-            // Remote status box
-            VStack(alignment: .leading, spacing: 4) {
-                let st = model.remoteStatus?.state ?? "local"
-                Text(stateLabels[st] ?? "草稿状态")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text(model.remoteStatus?.message ?? "当前文稿保存在本机。上传后可到公众号草稿箱检查并发表。")
-                    .font(.callout)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(Color(nsColor: .controlBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-
-            if model.account?.configured == true,
-               model.remoteStatus?.state == "unknown",
-               (model.remoteStatus?.canRetryNonPublic == true || model.remoteStatus?.recovery == "confirm-nonpublic") {
-                Button("已核对后台，重试同步草稿") {
-                    Task { await model.syncToWechatDraft(retryNonPublic: true) }
-                }
-                .editorActionStyle()
-                .controlSize(.small)
-            }
-
-            // Mobile Preview Disclosure
-            if model.account?.configured == true {
-                DisclosureGroup("发送手机微信预览") {
-                    HStack(spacing: 8) {
-                        TextField("输入接收预览的微信号", text: $wxname)
-                            .textFieldStyle(.roundedBorder)
-                        Button("发送预览") {
-                            Task { await model.sendMobilePreview(towxname: wxname) }
-                        }
-                        .editorActionStyle()
-                        .disabled(wxname.trimmingCharacters(in: .whitespaces).isEmpty || model.isSyncingDraft)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        previewDarkWechat.toggle()
                     }
-                    .padding(.top, 6)
+                } label: {
+                    Label(previewDarkWechat ? "深色微信" : "浅色微信", systemImage: previewDarkWechat ? "moon.fill" : "sun.max")
                 }
+                .editorActionStyle()
+                .controlSize(.small)
+
+                Button("关闭") { dismiss() }
+                    .editorActionStyle()
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+            .background(PagesTheme.sidebarSurface)
+
+            Divider().opacity(0.5)
+
+            // Main Two-Column Press Room Stage
+            HStack(spacing: 0) {
+                // LEFT: Live WeChat Ecosystem Preview Stage (2.35:1 Feed + 1:1 Share Card)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        HStack {
+                            Text("微信真实信息流预览")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("更换 / 精裁封面", systemImage: "crop") {
+                                dismiss()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                    model.showCoverSheet = true
+                                }
+                            }
+                            .editorActionStyle()
+                            .controlSize(.small)
+                        }
+
+                        // 1. Subscription Feed Card (2.35:1)
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(PagesTheme.amber)
+                                    .frame(width: 18, height: 18)
+                                    .overlay(Text(String(accountName.prefix(1))).font(.system(size: 9.5, weight: .bold)).foregroundStyle(.white))
+                                Text(accountName)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(wxInk)
+                                Spacer()
+                                Text("刚刚")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(wxSub)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+
+                            if let cover = model.currentDoc.cover, !cover.isEmpty, let img = model.imageCache[cover] {
+                                ZStack(alignment: .bottomLeading) {
+                                    CroppedCoverView(
+                                        image: img,
+                                        aspectRatio: 2.35,
+                                        positionPercent: model.currentDoc.coverCrop?.wide ?? 50
+                                    )
+                                    LinearGradient(colors: [.clear, .black.opacity(0.62)], startPoint: .center, endPoint: .bottom)
+                                    Text(displayTitle)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(2)
+                                        .padding(12)
+                                }
+                            } else {
+                                Button {
+                                    dismiss()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                        model.showCoverSheet = true
+                                    }
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        Image(systemName: "photo.badge.plus")
+                                            .font(.title3)
+                                            .foregroundStyle(wxSub)
+                                        Text("尚未设置 2.35:1 封面，点击选择")
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(wxSub)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .aspectRatio(2.35, contentMode: .fit)
+                                    .background(wxBg.opacity(0.6))
+                                }
+                                .buttonStyle(.pagesHit)
+                            }
+                        }
+                        .background(wxCard)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .shadow(color: .black.opacity(previewDarkWechat ? 0.35 : 0.08), radius: 10, y: 4)
+
+                        // 2. Chat / Moments Share Card (1:1 Center Crop)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("微信转发 / 朋友圈 1:1 卡片")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(displayTitle)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(wxInk)
+                                    .lineLimit(2)
+                                HStack(alignment: .top, spacing: 10) {
+                                    Text(displayDigest)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(wxSub)
+                                        .lineLimit(3)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if let cover = model.currentDoc.cover, !cover.isEmpty, let img = model.imageCache[cover] {
+                                        CroppedCoverView(
+                                            image: img,
+                                            aspectRatio: 1.0,
+                                            positionPercent: model.currentDoc.coverCrop?.square ?? 50
+                                        )
+                                        .frame(width: 54, height: 54)
+                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    } else {
+                                        RoundedRectangle(cornerRadius: 4)
+                                            .fill(wxBg)
+                                            .frame(width: 54, height: 54)
+                                            .overlay(Image(systemName: "photo").foregroundStyle(wxSub))
+                                    }
+                                }
+                                Divider().opacity(0.3)
+                                HStack(spacing: 5) {
+                                    Image(systemName: "newspaper")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(wxSub)
+                                    Text(accountName)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(wxSub)
+                                }
+                            }
+                            .padding(12)
+                            .background(wxCard)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .shadow(color: .black.opacity(previewDarkWechat ? 0.3 : 0.06), radius: 8, y: 3)
+                        }
+                    }
+                    .padding(20)
+                }
+                .frame(width: 440)
+                .background(wxBg.opacity(previewDarkWechat ? 1.0 : 0.55))
+
+                Divider().opacity(0.5)
+
+                // RIGHT: Editorial Preflight + Account + Sync Control
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        // Editorial Preflight Checklist
+                        VStack(alignment: .leading, spacing: 9) {
+                            HStack {
+                                Text("总编出版前检视")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                Spacer()
+                                let warnCount = preflight.items.filter { $0.level != .ok }.count
+                                Text(warnCount == 0 ? "全部通过" : "\(warnCount) 项可优化")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(warnCount == 0 ? PagesTheme.amberText : .orange)
+                            }
+
+                            VStack(alignment: .leading, spacing: 7) {
+                                ForEach(preflight.items) { item in
+                                    HStack(alignment: .top, spacing: 7) {
+                                        Image(systemName: item.level == .ok ? "checkmark.circle.fill" : item.level == .warn ? "exclamationmark.triangle.fill" : "xmark.circle.fill")
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(item.level == .ok ? PagesTheme.amber : item.level == .warn ? .orange : .red)
+                                            .padding(.top, 1.5)
+                                        Text(item.message)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(item.level == .ok ? .secondary : .primary)
+                                    }
+                                }
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(PagesTheme.cardFill))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(PagesTheme.hairline, lineWidth: 0.75))
+
+                            if preflight.externalLinksCount > 0 || preflight.needsNormalize {
+                                HStack(spacing: 8) {
+                                    if preflight.externalLinksCount > 0 {
+                                        Button("外链转文末脚注") { model.applyExternalLinksToFootnotes() }
+                                            .editorActionStyle()
+                                            .controlSize(.small)
+                                    }
+                                    if preflight.needsNormalize {
+                                        Button("一键规范化空格") { model.applyTypographyNormalize() }
+                                            .editorActionStyle()
+                                            .controlSize(.small)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Account & Remote Sync Status
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("目标公众号")
+                                .font(.system(size: 12.5, weight: .semibold))
+
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(PagesTheme.amberSoft)
+                                    .frame(width: 34, height: 34)
+                                    .overlay(
+                                        Text(String(accountName.prefix(1)))
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(PagesTheme.amberText)
+                                    )
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(accountName)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                    Text(model.account?.configured == true
+                                         ? "AppID 尾号 \(model.account?.appIdHint ?? "已配置")"
+                                         : "请在菜单「公众号 → 账号与绑定…」配置")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("刷新", systemImage: "arrow.clockwise") {
+                                    Task { await model.refreshAccount(forceProfile: true) }
+                                }
+                                .editorActionStyle()
+                                .controlSize(.small)
+                                .disabled(model.account?.configured != true)
+                            }
+                            .padding(11)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(PagesTheme.cardFill))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(PagesTheme.hairline, lineWidth: 0.75))
+
+                            if let msg = model.remoteStatus?.message, !msg.isEmpty {
+                                Text(msg)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 4)
+                            }
+
+                            if model.account?.configured == true,
+                               model.remoteStatus?.state == "unknown",
+                               (model.remoteStatus?.canRetryNonPublic == true || model.remoteStatus?.recovery == "confirm-nonpublic") {
+                                Button("已核对后台，重试同步草稿") {
+                                    Task { await model.syncToWechatDraft(retryNonPublic: true) }
+                                }
+                                .editorActionStyle()
+                                .controlSize(.small)
+                            }
+                        }
+
+                        if model.account?.configured == true {
+                            DisclosureGroup("发送手机微信预览") {
+                                HStack(spacing: 8) {
+                                    TextField("输入接收预览的微信号", text: $wxname)
+                                        .textFieldStyle(.roundedBorder)
+                                    Button("发送") {
+                                        Task { await model.sendMobilePreview(towxname: wxname) }
+                                    }
+                                    .editorActionStyle()
+                                    .disabled(wxname.trimmingCharacters(in: .whitespaces).isEmpty || model.isSyncingDraft)
+                                }
+                                .padding(.top, 6)
+                            }
+                            .font(.system(size: 12, weight: .medium))
+                        }
+                    }
+                    .padding(20)
+                }
+                .frame(maxWidth: .infinity)
+                .background(PagesTheme.sidebarSurface)
             }
 
-            Divider()
+            Divider().opacity(0.5)
 
-            HStack(spacing: 8) {
+            // Bottom Press Room Action Bar
+            HStack(spacing: 10) {
+                Button("复制微信富文本", systemImage: "doc.on.doc") {
+                    Task { await model.copyWechatRichHTML() }
+                }
+                .editorActionStyle()
+
+                Button("查看公众号后台", systemImage: "arrow.up.right.square") {
+                    NSWorkspace.shared.open(URL(string: "https://mp.weixin.qq.com/")!)
+                }
+                .editorActionStyle()
+
+                Spacer()
+
                 Button("查询状态", systemImage: "arrow.clockwise") {
                     Task { await model.queryRemoteStatus() }
                 }
                 .editorActionStyle()
                 .disabled(model.account?.configured != true || model.currentDoc.id.isEmpty || model.isSyncingDraft)
 
-                Spacer()
-
-                Button("查看公众号草稿箱", systemImage: "arrow.up.right.square") {
-                    NSWorkspace.shared.open(URL(string: "https://mp.weixin.qq.com/")!)
-                }
-                .editorActionStyle()
-                Button("上传草稿", systemImage: "square.and.arrow.up") {
+                Button(model.isSyncingDraft ? "正在同步…" : "同步到微信草稿箱", systemImage: "paperplane.fill") {
                     Task { await model.syncToWechatDraft(retryNonPublic: false) }
                 }
                 .editorActionStyle(prominent: true)
                 .disabled(model.account?.configured != true || model.isSyncingDraft)
             }
-            .controlSize(.regular)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+            .background(PagesTheme.sidebarSurface)
         }
-        .padding(20)
-        .frame(width: 480)
+        .frame(width: 860, height: 590)
         .onAppear {
             wxname = model.prefs.previewWxname ?? ""
             Task {
@@ -554,6 +898,151 @@ struct PublishSheet: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - AI Editorial Co-Pilot Sheet (⌘J)
+
+struct AICopilotSheet: View {
+    @ObservedObject var model: WorkspaceModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var customPrompt: String = ""
+
+    private struct QuickRecipe: Identifiable {
+        let id: String
+        let icon: String
+        let title: String
+        let subtitle: String
+        let prompt: String
+    }
+
+    private let recipes: [QuickRecipe] = [
+        QuickRecipe(
+            id: "title-hook",
+            icon: "wand.and.stars",
+            title: "打磨爆款标题与开场导语",
+            subtitle: "说人话、去翻译腔，生成 5 个高点击备选标题并优化首屏钩子",
+            prompt: "请阅读这篇文稿，帮我打磨 5 个更自然、说人话、有点击欲的公众号备选标题（如果是开源项目请自然带出开源属性与星标亮点），并把文章前两段改写成手机首屏一眼抓人的强钩子开场，直接更新文稿。"
+        ),
+        QuickRecipe(
+            id: "mobile-rhythm",
+            icon: "iphone",
+            title: "精修手机阅读节奏",
+            subtitle: "拆解超长文字墙、提炼核心金句、用合适的排版组件增强层次感",
+            prompt: "请按微信公众号手机端阅读体验精修这篇文稿：把超过 4 行的长段落拆成呼吸感短段，提炼每节最核心的一句话做重点突出，并用合适的卡片或对比组件替换枯燥的大段罗列，保持我的原有口吻。"
+        ),
+        QuickRecipe(
+            id: "opensource-polish",
+            icon: "chevron.left.forwardslash.chevron.right",
+            title: "开源 / 工具实测结构化增强",
+            subtitle: "补齐核心亮点对照、上手步骤卡与适用人群提示",
+            prompt: "请帮我优化这篇技术/工具实测文章的结构：开头用简洁卡片说明适合谁、解决什么痛点；核心能力用对比或指标组件呈现；安装和使用步骤清晰分步，整体语言直爽易懂不堆术语。"
+        ),
+        QuickRecipe(
+            id: "image-cards",
+            icon: "rectangle.stack",
+            title: "一稿多端：衍生贴图版 / 小红书卡片",
+            subtitle: "提炼 6–8 页高信息密度、视觉不重复的图文卡片脚本",
+            prompt: "请基于这篇公众号长文的核心观点，帮我衍生一份 6 到 8 页的公众号贴图版 / 小红书图文卡片分镜脚本：每页一个核心结论、金句与视觉版式建议，确保每页信息不重复且节奏紧凑（先输出给我确认，不要覆盖原长文）。"
+        ),
+        QuickRecipe(
+            id: "short-video",
+            icon: "video",
+            title: "一稿多端：衍生 60 秒抖音 / 视频号口播稿",
+            subtitle: "保留前 3 秒黄金钩子与核心反差，转为自然口语提词脚本",
+            prompt: "请把这篇公众号长文改编成一条 60 秒左右的抖音 / 视频号口播脚本：前 3 秒给出强反差钩子，中段只留最硬核的 2 个演示亮点，结尾自然引导互动，语言像面对面聊天一样自然（输出脚本给我，不要覆盖原长文）。"
+        )
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(PagesTheme.amberText)
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text("AI 副总编")
+                        .font(.system(size: 15, weight: .bold))
+                    Text(WorkspaceModel.codexApplication != nil ? "将携带当前文稿引用直连本机 Codex" : "将生成当前文稿引用与总编指令并复制到剪贴板")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("关闭") { dismiss() }
+                    .editorActionStyle()
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .background(PagesTheme.sidebarSurface)
+
+            Divider().opacity(0.5)
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    TextField("输入你的修改要求（例如：把第二部分改得更犀利、加一张对比卡）…", text: $customPrompt)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .onSubmit { submit(customPrompt) }
+                    Button("发送") { submit(customPrompt) }
+                        .editorActionStyle(prominent: true)
+                        .controlSize(.small)
+                        .disabled(customPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 10).fill(PagesTheme.cardFill))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(PagesTheme.hairline, lineWidth: 0.9))
+
+                Text("高频总编指令 · 一稿多端")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                VStack(spacing: 7) {
+                    ForEach(recipes) { recipe in
+                        Button {
+                            submit(recipe.prompt)
+                        } label: {
+                            HStack(spacing: 11) {
+                                Image(systemName: recipe.icon)
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(PagesTheme.amberText)
+                                    .frame(width: 28, height: 28)
+                                    .background(RoundedRectangle(cornerRadius: 7).fill(PagesTheme.amberSoft))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(recipe.title)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                    Text(recipe.subtitle)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(PagesTheme.cardFill))
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(PagesTheme.hairline, lineWidth: 0.7))
+                        }
+                        .buttonStyle(.pagesHit)
+                    }
+                }
+            }
+            .padding(20)
+            .background(PagesTheme.sidebarSurface)
+        }
+        .frame(width: 560)
+    }
+
+    private func submit(_ instruction: String) {
+        let cleaned = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        dismiss()
+        Task { await model.runAICopilot(instruction: cleaned) }
     }
 }
 
@@ -587,7 +1076,7 @@ struct PreflightSheet: View {
                 ForEach(result.items) { item in
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: item.level == .ok ? "checkmark.circle.fill" : item.level == .warn ? "exclamationmark.triangle.fill" : "xmark.circle.fill")
-                            .foregroundStyle(item.level == .ok ? .green : item.level == .warn ? .orange : .red)
+                            .foregroundStyle(item.level == .ok ? PagesTheme.amber : item.level == .warn ? .orange : .red)
                         Text(item.message)
                             .font(.callout)
                     }
@@ -623,6 +1112,7 @@ struct PreflightSheet: View {
         }
         .padding(20)
         .frame(width: 520)
+        .background(PagesTheme.sidebarSurface)
     }
 }
 
@@ -660,6 +1150,7 @@ struct HyperlinkSheet: View {
         }
         .padding(20)
         .frame(width: 380)
+        .background(PagesTheme.sidebarSurface)
         .onAppear {
             label = model.editor.selectedText().trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -697,6 +1188,7 @@ struct WechatToolsSheet: View {
         }
         .padding(20)
         .frame(width: 440)
+        .background(PagesTheme.sidebarSurface)
     }
 }
 

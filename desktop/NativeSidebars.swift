@@ -14,16 +14,10 @@ struct NativeLeftSidebar: View {
     @State private var effectQuery: String = ""
     @State private var effectScope: String = "all"
     @State private var effectCategory: String = "all"
-    @State private var accentHexInput: String = ""
     @State private var showNewSnippetForm: Bool = false
     @State private var newSnippetTitle: String = ""
     @State private var newSnippetBody: String = ""
     @State private var isAssetDropTargeted: Bool = false
-
-    private let brandAccents: [(hex: String, name: String)] = [
-        ("#216153", "青绿"), ("#0066cc", "科技蓝"), ("#c96c00", "琥珀橙"), ("#843c45", "人文红"),
-        ("#6941c6", "暮紫"), ("#d9485f", "珊瑚粉"), ("#07c160", "微信绿"), ("#2c2c2e", "水墨黑")
-    ]
 
     private let effectCategories: [(id: String, name: String)] = [
         ("all", "全部"), ("title", "标题"), ("card", "卡片"), ("image", "图片"),
@@ -31,20 +25,23 @@ struct NativeLeftSidebar: View {
     ]
 
     private var leftTabHasSubTabs: Bool {
-        model.leftTab == 1 || model.leftTab == 2 || model.leftTab == 3
+        model.leftTab == 1 || model.leftTab == 3
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            PagesPillTabs(
-                items: [(0, "大纲"), (1, "文稿"), (2, "模板"), (3, "素材"), (4, "收藏")],
-                selection: $model.leftTab,
-                useAmber: true,
-                compact: true
+            PagesSidebarIconTabs(
+                items: [
+                    (0, "大纲", "list.bullet.indent"),
+                    (1, "文稿", "doc.text"),
+                    (2, "组件", "sparkles.rectangle.stack"),
+                    (3, "素材", "photo.on.rectangle"),
+                    (4, "收藏", "bookmark")
+                ],
+                selection: $model.leftTab
             )
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, leftTabHasSubTabs ? 4 : 10)
+            .padding(.top, 4)
+            .padding(.bottom, leftTabHasSubTabs ? 0 : 4)
 
             if !leftTabHasSubTabs {
                 Divider().opacity(0.6)
@@ -218,15 +215,12 @@ struct NativeLeftSidebar: View {
                                 } label: {
                                     HStack(spacing: 9) {
                                         RoundedRectangle(cornerRadius: 1.5)
-                                            .fill(isSelected ? PagesTheme.amber : Color.clear)
-                                            .frame(width: 3, height: 24)
-                                        Image(systemName: isSelected ? "doc.text.fill" : "doc.text")
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(isSelected ? PagesTheme.amberText : .secondary)
-                                        VStack(alignment: .leading, spacing: 2) {
+                                            .fill(isSelected ? PagesTheme.ink : Color.clear)
+                                            .frame(width: 2.5, height: 22)
+                                        VStack(alignment: .leading, spacing: 3) {
                                             Text(item.displayTitle)
                                                 .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                                                .foregroundStyle(.primary)
+                                                .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.85))
                                                 .lineLimit(1)
                                             Text(Self.articleSubtitle(item.updatedAt))
                                                 .font(.system(size: 10.5))
@@ -235,12 +229,17 @@ struct NativeLeftSidebar: View {
                                         }
                                         Spacer(minLength: 0)
                                     }
-                                    .padding(.leading, 4)
+                                    .padding(.leading, 6)
                                     .padding(.trailing, 10)
-                                    .padding(.vertical, 7)
+                                    .padding(.vertical, 8)
                                     .background(
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .fill(isSelected ? PagesTheme.amberSoft : Color.clear)
+                                        RoundedRectangle(cornerRadius: 9)
+                                            .fill(isSelected ? PagesTheme.cardFill : Color.clear)
+                                            .shadow(color: isSelected ? Color.black.opacity(0.045) : .clear, radius: 3, y: 1)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9)
+                                            .stroke(isSelected ? PagesTheme.hairline : Color.clear, lineWidth: 0.6)
                                     )
                                     .contentShape(Rectangle())
                                 }
@@ -358,128 +357,7 @@ struct NativeLeftSidebar: View {
 
     private var stylesPane: some View {
         VStack(spacing: 10) {
-            PagesSubTabBar(
-                items: [(2, "整篇模板"), (1, "组件"), (0, "主题")],
-                selection: $model.templateTab
-            )
-
-            if model.templateTab == 0 {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                PagesSectionHeader(title: "品牌主题色")
-                                Button("恢复默认") {
-                                    model.currentDoc.accentColor = ""
-                                    accentHexInput = ""
-                                    model.scheduleAutoSave()
-                                    model.refreshPreviewIfVisible()
-                                }
-                                .editorActionStyle()
-                            }
-                            HStack(spacing: 6) {
-                                ForEach(brandAccents, id: \.hex) { item in
-                                    if let ns = NSColor(wxHex: item.hex) {
-                                        let active = model.currentDoc.accentColor?.lowercased() == item.hex
-                                        Button {
-                                            model.currentDoc.accentColor = item.hex
-                                            accentHexInput = item.hex.uppercased()
-                                            model.scheduleAutoSave()
-                                            model.refreshPreviewIfVisible()
-                                        } label: {
-                                            Circle()
-                                                .fill(Color(nsColor: ns))
-                                                .frame(width: 20, height: 20)
-                                                .overlay(Circle().stroke(active ? Color.primary : Color.primary.opacity(0.15), lineWidth: active ? 2 : 0.6))
-                                        }
-                                        .buttonStyle(.pagesHit)
-                                        .help(item.name)
-                                    }
-                                }
-                            }
-                            TextField("自定义 #RRGGBB", text: $accentHexInput)
-                                .textFieldStyle(.roundedBorder)
-                                .controlSize(.small)
-                                .onAppear { accentHexInput = (model.currentDoc.accentColor ?? "").uppercased() }
-                                .onChange(of: model.currentDoc.id) { _, _ in
-                                    accentHexInput = (model.currentDoc.accentColor ?? "").uppercased()
-                                }
-                                .onChange(of: accentHexInput) { _, val in
-                                    let cleaned = val.trimmingCharacters(in: .whitespaces)
-                                    if cleaned.range(of: #"^#[0-9a-fA-F]{6}$"#, options: .regularExpression) != nil,
-                                       cleaned.lowercased() != (model.currentDoc.accentColor ?? "").lowercased() {
-                                        model.currentDoc.accentColor = cleaned.lowercased()
-                                        model.scheduleAutoSave()
-                                        model.refreshPreviewIfVisible()
-                                    }
-                                }
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            PagesSectionHeader(title: "默认字体与版式")
-                            Picker("正文字体", selection: Binding(
-                                get: { model.currentDoc.font ?? "sans" },
-                                set: { model.currentDoc.font = $0; model.scheduleAutoSave(); model.refreshPreviewIfVisible() }
-                            )) {
-                                ForEach(WechatFontId.allCases) { f in Text(f.displayName).tag(f.rawValue) }
-                            }
-                            .controlSize(.small)
-
-                            Picker("段落版式", selection: Binding(
-                                get: { model.currentDoc.layout ?? "standard" },
-                                set: { model.currentDoc.layout = $0; model.scheduleAutoSave(); model.refreshPreviewIfVisible() }
-                            )) {
-                                ForEach(WechatLayoutPreset.allCases) { lp in
-                                    Text(lp.displayName).tag(lp.rawValue)
-                                }
-                            }
-                            .controlSize(.small)
-                        }
-
-                        Divider()
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            PagesSectionHeader(title: "整篇排版主题")
-                            ForEach(WechatThemePreset.allCases) { theme in
-                                let active = (model.currentDoc.template ?? "garden") == theme.rawValue
-                                Button {
-                                    model.currentDoc.template = theme.rawValue
-                                    model.currentDoc.accentColor = ""
-                                    accentHexInput = ""
-                                    model.scheduleAutoSave()
-                                    model.refreshPreviewIfVisible()
-                                    model.showToast("已切换主题：\(theme.displayName)（\(theme.subtitle)）")
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        ThemeMiniPreview(theme: theme)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(theme.displayName)
-                                                .font(.system(size: 12.5, weight: active ? .semibold : .regular))
-                                                .foregroundStyle(.primary)
-                                            Text(theme.subtitle)
-                                                .font(.system(size: 10.5))
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer()
-                                        if active {
-                                            Image(systemName: "checkmark")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(PagesTheme.amberText)
-                                        }
-                                    }
-                                    .padding(8)
-                                    .background(RoundedRectangle(cornerRadius: 8).fill(active ? PagesTheme.amberSoft : PagesTheme.cardFill))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? PagesTheme.amber.opacity(0.4) : PagesTheme.hairline, lineWidth: 0.75))
-                                }
-                                .buttonStyle(.pagesHit)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 12)
-                }
-            } else if model.templateTab == 1 {
+            if true {
                 VStack(spacing: 8) {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
@@ -531,12 +409,12 @@ struct NativeLeftSidebar: View {
                                     effectCategory = cat.id
                                 } label: {
                                     Text(cat.name)
-                                        .font(.system(size: 11, weight: active ? .semibold : .regular))
-                                        .foregroundStyle(active ? Color.white : Color.secondary)
-                                        .padding(.horizontal, 8.5)
-                                        .padding(.vertical, 4)
-                                        .background(Capsule().fill(active ? PagesTheme.amber : PagesTheme.cardFill))
-                                        .overlay(Capsule().stroke(active ? Color.clear : PagesTheme.hairline, lineWidth: 0.75))
+                                        .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                        .foregroundStyle(active ? Color.white : Color.primary.opacity(0.72))
+                                        .padding(.horizontal, 9)
+                                        .frame(height: 24)
+                                        .background(RoundedRectangle(cornerRadius: 6.5, style: .continuous).fill(active ? PagesTheme.ink : PagesTheme.cardFill))
+                                        .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).stroke(active ? Color.clear : PagesTheme.controlBorder, lineWidth: 0.65))
                                 }
                                 .buttonStyle(.pagesHit)
                             }
@@ -626,16 +504,6 @@ struct NativeLeftSidebar: View {
         }
     }
 
-    private func categoryColor(_ cat: String?) -> Color {
-        switch cat {
-        case "title": return PagesTheme.amber
-        case "card": return PagesTheme.wechatGreen
-        case "image": return Color.blue.opacity(0.75)
-        case "layout": return Color.purple.opacity(0.75)
-        case "interact": return Color.pink.opacity(0.75)
-        default: return Color.secondary.opacity(0.45)
-        }
-    }
 
     private var filteredEffects: [CatalogEffect] {
         let all = model.catalog?.effects ?? []
@@ -673,9 +541,17 @@ struct NativeLeftSidebar: View {
 
             if assetsSubTab == 0 {
                 let assets = model.currentDoc.assets ?? []
+                let unusedCount = assets.filter { model.currentDoc.cover != $0 && !model.isAssetReferencedInBody($0) }.count
                 HStack(spacing: 6) {
                     Text("\(assets.count) 张").font(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
+                    if unusedCount > 0 {
+                        Button("清未用(\(unusedCount))") {
+                            Task { await model.cleanUnusedLocalAssets() }
+                        }
+                        .editorActionStyle()
+                        .help("一键清理未在正文或封面中使用的本机图片")
+                    }
                     if assets.count >= 2 {
                         Button("插图集") { model.insertAssetsAsGallery() }
                             .editorActionStyle()
@@ -699,6 +575,8 @@ struct NativeLeftSidebar: View {
                     ScrollView {
                         LazyVStack(spacing: 10) {
                             ForEach(assets, id: \.self) { name in
+                                let isCover = model.currentDoc.cover == name
+                                let isUsed = model.isAssetReferencedInBody(name)
                                 VStack(alignment: .leading, spacing: 6) {
                                     Button {
                                         model.insertExistingAsset(name)
@@ -716,26 +594,74 @@ struct NativeLeftSidebar: View {
                                     }
                                     .buttonStyle(.pagesHit)
                                     .help("点击直接插入正文")
-                                    HStack {
-                                        Text(name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                                        Spacer()
-                                        if model.currentDoc.cover == name {
-                                            Text("封面")
-                                                .font(.caption2.weight(.medium))
-                                                .foregroundStyle(PagesTheme.amberText)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 1.5)
-                                                .background(Capsule().fill(PagesTheme.amberSoft))
+                                    HStack(spacing: 6) {
+                                        Text(name)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer(minLength: 4)
+                                        HStack(spacing: 4) {
+                                            Circle()
+                                                .fill(isCover ? PagesTheme.amber : (isUsed ? Color.secondary.opacity(0.45) : Color.secondary.opacity(0.22)))
+                                                .frame(width: 5, height: 5)
+                                            Text(isCover ? "封面" : (isUsed ? "已用" : "未引用"))
+                                                .font(.system(size: 10.5, weight: isCover ? .semibold : .regular))
+                                                .foregroundStyle(isCover ? PagesTheme.amberText : Color.secondary.opacity(isUsed ? 0.9 : 0.65))
                                         }
                                     }
                                     HStack(spacing: 6) {
-                                        Button("插正文") { model.insertExistingAsset(name) }.editorActionStyle().controlSize(.small)
-                                        Button("设封面") { model.applyCover(name: name, crop: CoverCrop(wide: 50, square: 50)) }.editorActionStyle().controlSize(.small)
+                                        Button("插正文") { model.insertExistingAsset(name) }
+                                            .editorActionStyle(.secondary)
+                                            .controlSize(.small)
+                                        Button("设封面") { model.applyCover(name: name, crop: CoverCrop(wide: 50, square: 50)) }
+                                            .editorActionStyle(.secondary)
+                                            .controlSize(.small)
+                                        Menu {
+                                            Button("温润画廊画框", systemImage: "rectangle.inset.filled") { Task { await model.frameLocalAsset(name: name, style: "editorial") } }
+                                            Button("macOS 暗黑终端壳", systemImage: "macwindow") { Task { await model.frameLocalAsset(name: name, style: "obsidian") } }
+                                            Button("极光流光画框", systemImage: "sparkles") { Task { await model.frameLocalAsset(name: name, style: "aurora") } }
+                                        } label: {
+                                            Label("大片", systemImage: "wand.and.stars")
+                                                .editorControlSurface(.accent, compact: true)
+                                        }
+                                        .menuStyle(.button)
+                                        .menuIndicator(.hidden)
+                                        .buttonStyle(.pagesHit)
+                                        .fixedSize()
+                                        .help("用 sharp 一键包装为圆角阴影官网展示图")
+
+                                        Spacer(minLength: 0)
+
+                                        Menu {
+                                            Button("重命名图片…", systemImage: "pencil") { model.promptRenameLocalAsset(name) }
+                                            Divider()
+                                            Button("删除图片", systemImage: "trash", role: .destructive) {
+                                                Task { await model.deleteLocalAsset(name) }
+                                            }
+                                        } label: {
+                                            Image(systemName: "ellipsis")
+                                                .editorControlSurface(.subtle, compact: true, iconOnly: true)
+                                        }
+                                        .menuStyle(.button)
+                                        .menuIndicator(.hidden)
+                                        .buttonStyle(.pagesHit)
+                                        .fixedSize()
+                                        .help("重命名或删除图片")
                                     }
                                 }
                                 .padding(8)
                                 .background(RoundedRectangle(cornerRadius: 8).fill(PagesTheme.cardFill))
                                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(PagesTheme.hairline, lineWidth: 0.75))
+                                .contextMenu {
+                                    Button("插入正文") { model.insertExistingAsset(name) }
+                                    Button("设为封面") { model.applyCover(name: name, crop: CoverCrop(wide: 50, square: 50)) }
+                                    Divider()
+                                    Button("重命名图片…") { model.promptRenameLocalAsset(name) }
+                                    Button("删除图片", role: .destructive) {
+                                        Task { await model.deleteLocalAsset(name) }
+                                    }
+                                }
                             }
                         }
                         .padding(.horizontal, 12)
@@ -1032,18 +958,22 @@ struct NativeLeftSidebar: View {
 struct NativeRightInspector: View {
     @ObservedObject var model: WorkspaceModel
     @ObservedObject var editor: EditorController
-    @State private var formatSubTab: Int = 0   // 0 = 样式, 1 = 布局, 2 = 插入
+    @State private var formatSubTab: Int = 0   // 0 = 刊物与样式, 1 = 布局, 2 = 插入
+    @State private var showFineTypography: Bool = false
     @State private var selectedBgColor: Color = Color(red: 1.0, green: 0.94, blue: 0.65)
 
-    private let textSwatches: [String] = ["#293d37", "#216153", "#0066cc", "#843c45", "#c96c00", "#d9485f"]
+    private let textSwatches: [String] = ["#1c1917", "#1e5b4c", "#0066cc", "#843c45", "#b45309", "#d9485f"]
     private let bgSwatches: [String] = ["#fff2a6", "#e8f5ee", "#e8f1fb", "#fceaea", "#f3ecff"]
+    private let quickAccents: [(hex: String, name: String)] = [
+        ("#1e5b4c", "松墨绿"), ("#1c1917", "曜石黑"), ("#0066cc", "科技蓝"),
+        ("#843c45", "人文红"), ("#b45309", "琥珀棕"), ("#6941c6", "暮紫")
+    ]
 
     var body: some View {
         VStack(spacing: 0) {
             PagesPillTabs(
-                items: [(0, "格式"), (1, "文稿")],
+                items: [(0, "刊物风格"), (1, "文稿信息")],
                 selection: $model.rightTab,
-                useAmber: true,
                 compact: false
             )
             .padding(.horizontal, 12)
@@ -1052,11 +982,11 @@ struct NativeRightInspector: View {
 
             if model.rightTab == 0 {
                 PagesSubTabBar(
-                    items: [(0, "样式"), (1, "布局"), (2, "插入")],
+                    items: [(0, "刊物"), (1, "布局"), (2, "插入")],
                     selection: $formatSubTab
                 )
             } else {
-                Divider().opacity(0.6)
+                Divider().opacity(0.5)
             }
 
             ScrollView {
@@ -1078,7 +1008,7 @@ struct NativeRightInspector: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("切回编辑") {
+                    Button("切回写作") {
                         Task { await model.switchEditorMode(to: 0) }
                     }
                     .editorActionStyle()
@@ -1099,48 +1029,93 @@ struct NativeRightInspector: View {
         .padding(14)
     }
 
-    // MARK: Format -> 样式
+    // MARK: Format -> 刊物风格 (Publication DNA first, fine-grained controls tucked neatly away)
 
     private var styleSubTab: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 7) {
-                PagesSectionHeader(title: "段落样式")
-                PagesParagraphStyleMenu(editor: editor)
-                    .disabled(model.editorMode != 0)
-            }
-
-            Divider().opacity(0.55)
-
-            VStack(alignment: .leading, spacing: 9) {
-                PagesSectionHeader(title: "字体")
-                Picker("字体", selection: Binding(
-                    get: { editor.fontId },
-                    set: { editor.applyFont($0) }
-                )) {
-                    ForEach(WechatFontId.allCases) { f in
-                        Text(f.displayName).tag(f)
+            // 1. Publication DNA (Systemic Themes & Accent)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    PagesSectionHeader(title: "刊物视觉基因")
+                    if !(model.currentDoc.accentColor ?? "").isEmpty {
+                        Button("重置色") {
+                            model.currentDoc.accentColor = ""
+                            model.scheduleAutoSave()
+                            model.refreshPreviewIfVisible()
+                        }
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.pagesHit)
                     }
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .buttonStyle(.borderless)
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 8).fill(PagesTheme.pillTrack))
 
-                HStack(spacing: 8) {
-                    Text("字号")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.primary.opacity(0.85))
-                    Spacer()
-                    PagesStepperControl(
-                        valueText: "\(Int(round(editor.fontSize))) pt",
-                        canDecrement: editor.fontSize > 12,
-                        canIncrement: editor.fontSize < 36,
-                        onDecrement: { editor.stepFontSize(-1) },
-                        onIncrement: { editor.stepFontSize(1) }
-                    )
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                    ForEach(WechatThemePreset.allCases) { theme in
+                        let active = (model.currentDoc.template ?? "garden") == theme.rawValue
+                        Button {
+                            model.currentDoc.template = theme.rawValue
+                            model.currentDoc.accentColor = ""
+                            model.scheduleAutoSave()
+                            model.refreshPreviewIfVisible()
+                            model.showToast("已切换刊物主题：\(theme.displayName)")
+                        } label: {
+                            HStack(spacing: 8) {
+                                ThemeMiniPreview(theme: theme)
+                                    .scaleEffect(0.88)
+                                    .frame(width: 44, height: 34)
+                                Text(theme.displayName)
+                                    .font(.system(size: 12, weight: active ? .semibold : .medium))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 7)
+                            .help(theme.subtitle)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(active ? PagesTheme.cardFill : PagesTheme.pillTrack))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .stroke(active ? PagesTheme.ink : PagesTheme.hairline, lineWidth: active ? 1.25 : 0.6)
+                            )
+                            .shadow(color: active ? Color.black.opacity(0.05) : .clear, radius: 3, y: 1)
+                        }
+                        .buttonStyle(.pagesHit)
+                    }
                 }
+
+                HStack(spacing: 7) {
+                    Text("点缀色")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    ForEach(quickAccents, id: \.hex) { item in
+                        if let ns = NSColor(wxHex: item.hex) {
+                            let active = model.currentDoc.accentColor?.lowercased() == item.hex
+                            Button {
+                                model.currentDoc.accentColor = item.hex
+                                model.scheduleAutoSave()
+                                model.refreshPreviewIfVisible()
+                            } label: {
+                                Circle()
+                                    .fill(Color(nsColor: ns))
+                                    .frame(width: 16, height: 16)
+                                    .overlay(Circle().stroke(active ? PagesTheme.ink : Color.primary.opacity(0.14), lineWidth: active ? 1.8 : 0.6))
+                            }
+                            .buttonStyle(.pagesHit)
+                            .help(item.name)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            Divider().opacity(0.5)
+
+            // 2. Semantic Paragraph & Quick Inline Emphasis
+            VStack(alignment: .leading, spacing: 9) {
+                PagesSectionHeader(title: "段落与强调")
+                PagesParagraphStyleMenu(editor: editor)
+                    .disabled(model.editorMode != 0)
 
                 HStack(spacing: 2) {
                     formatButton("加粗", icon: "bold", active: editor.isBold) { editor.toggleBold() }
@@ -1149,24 +1124,20 @@ struct NativeRightInspector: View {
                     formatButton("删除线", icon: "strikethrough", active: editor.isStrike) { editor.toggleStrike() }
                 }
                 .padding(3)
-                .background(Capsule().fill(PagesTheme.pillTrack))
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(PagesTheme.pillTrack))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(PagesTheme.hairline, lineWidth: 0.6))
 
                 HStack(spacing: 6) {
                     Button {
                         model.showHyperlinkSheet = true
                     } label: {
-                        Label("链接", systemImage: "link").font(.system(size: 11.5)).frame(maxWidth: .infinity)
+                        Label("链接", systemImage: "link").frame(maxWidth: .infinity)
                     }
-                    .editorActionStyle()
+                    .editorActionStyle(.secondary)
                     .controlSize(.small)
 
                     Label(editor.formatPainterLocked ? "连刷中" : "格式刷", systemImage: editor.formatPainterLocked ? "paintbrush.fill" : "paintbrush")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(editor.formatPainterActive ? Color.black.opacity(0.85) : Color.primary)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 26)
-                        .background(Capsule().fill(editor.formatPainterActive ? PagesTheme.amber : PagesTheme.pillTrack))
-                        .contentShape(Rectangle())
+                        .editorControlSurface(editor.formatPainterActive ? .accent : .secondary, compact: true, fullWidth: true)
                         .onTapGesture(count: 2) {
                             editor.toggleFormatPainter(locked: true)
                             if editor.formatPainterLocked {
@@ -1181,154 +1152,195 @@ struct NativeRightInspector: View {
                     Button {
                         editor.clearFormatting()
                     } label: {
-                        Image(systemName: "eraser").font(.system(size: 11.5))
+                        Image(systemName: "eraser")
                     }
-                    .editorActionStyle()
+                    .editorActionStyle(.secondary)
                     .controlSize(.small)
                     .help("清除格式")
                 }
             }
 
-            Divider().opacity(0.55)
+            Divider().opacity(0.5)
 
-            VStack(alignment: .leading, spacing: 9) {
-                PagesSectionHeader(title: "颜色")
-                HStack {
-                    Text("文字颜色").font(.system(size: 12))
-                    Spacer()
-                    EditorColorWell(label: "文字颜色", color: NSColor(editor.textColor),
-                                    onOpen: { editor.webBridge?.beginColorPicking() },
-                                    onChange: { editor.applyTextColor(native: $0) })
-                        .frame(width: 44, height: 24)
-                    Button("存色", systemImage: "plus") {
-                        if let hex = NSColor(editor.textColor).wxHexString {
-                            model.addCustomColor(hex)
-                        }
-                    }
-                    .editorActionStyle()
-                    .help("将当前文字颜色存入自存色卡")
-                }
-                HStack(spacing: 5) {
-                    ForEach(textSwatches, id: \.self) { hex in
-                        if let ns = NSColor(wxHex: hex) {
-                            Button {
-                                let c = Color(nsColor: ns)
-                                editor.applyTextColor(c)
-                            } label: {
-                                Circle()
-                                    .fill(Color(nsColor: ns))
-                                    .frame(width: 18, height: 18)
-                                    .overlay(Circle().stroke(Color.primary.opacity(0.14), lineWidth: 0.6))
-                                    .frame(width: 24, height: 24)
-                                    .overlay(Circle().strokeBorder(NSColor(editor.textColor).wxHexString == hex && editor.textColor != .clear ? Color.primary : .clear, lineWidth: 1.5))
+            // 3. Collapsible Fine-Grained Per-Character Overrides (Zero Feature Loss, Zero Clutter)
+            DisclosureGroup(isExpanded: $showFineTypography) {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("字体", selection: Binding(
+                            get: { editor.fontId },
+                            set: { editor.applyFont($0) }
+                        )) {
+                            ForEach(WechatFontId.allCases) { f in
+                                Text(f.displayName).tag(f)
                             }
-                            .buttonStyle(.pagesHit)
-                            .accessibilityLabel("文字颜色 " + hex)
-                            .help("文字颜色 " + hex)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .buttonStyle(.borderless)
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(PagesTheme.cardFill))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(PagesTheme.controlBorder, lineWidth: 0.75))
+
+                        HStack(spacing: 8) {
+                            Text("字号")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.primary.opacity(0.85))
+                            Spacer()
+                            PagesStepperControl(
+                                valueText: "\(Int(round(editor.fontSize))) pt",
+                                canDecrement: editor.fontSize > 12,
+                                canIncrement: editor.fontSize < 36,
+                                onDecrement: { editor.stepFontSize(-1) },
+                                onIncrement: { editor.stepFontSize(1) }
+                            )
                         }
                     }
-                    Spacer()
-                }
-                if let customColors = model.prefs.customColors, !customColors.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 7) {
-                            ForEach(customColors, id: \.self) { hex in
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("文字颜色").font(.system(size: 12))
+                            Spacer()
+                            EditorColorWell(label: "文字颜色", color: NSColor(editor.textColor),
+                                            onOpen: { editor.webBridge?.beginColorPicking() },
+                                            onChange: { editor.applyTextColor(native: $0) })
+                                .frame(width: 44, height: 24)
+                            Button("存色", systemImage: "plus") {
+                                if let hex = NSColor(editor.textColor).wxHexString {
+                                    model.addCustomColor(hex)
+                                }
+                            }
+                            .editorActionStyle()
+                            .controlSize(.small)
+                            .help("将当前文字颜色存入自存色卡")
+                        }
+                        HStack(spacing: 5) {
+                            ForEach(textSwatches, id: \.self) { hex in
                                 if let ns = NSColor(wxHex: hex) {
                                     Button {
-                                        let c = Color(nsColor: ns)
-                                        editor.applyTextColor(c)
+                                        editor.applyTextColor(Color(nsColor: ns))
                                     } label: {
                                         Circle()
                                             .fill(Color(nsColor: ns))
-                                            .frame(width: 16, height: 16)
-                                            .overlay(Circle().stroke(PagesTheme.amber.opacity(0.6), lineWidth: 0.8))
+                                            .frame(width: 18, height: 18)
+                                            .overlay(Circle().stroke(Color.primary.opacity(0.14), lineWidth: 0.6))
+                                            .frame(width: 24, height: 24)
+                                            .overlay(Circle().strokeBorder(NSColor(editor.textColor).wxHexString == hex && editor.textColor != .clear ? Color.primary : .clear, lineWidth: 1.5))
                                     }
                                     .buttonStyle(.pagesHit)
-                                    .help("自存色 \(hex.uppercased())（右键移除）")
+                                    .accessibilityLabel("文字颜色 " + hex)
+                                    .help("文字颜色 " + hex)
+                                }
+                            }
+                            Spacer()
+                        }
+                        if let customColors = model.prefs.customColors, !customColors.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 7) {
+                                    ForEach(customColors, id: \.self) { hex in
+                                        if let ns = NSColor(wxHex: hex) {
+                                            Button {
+                                                editor.applyTextColor(Color(nsColor: ns))
+                                            } label: {
+                                                Circle()
+                                                    .fill(Color(nsColor: ns))
+                                                    .frame(width: 16, height: 16)
+                                                    .overlay(Circle().stroke(PagesTheme.amber.opacity(0.6), lineWidth: 0.8))
+                                            }
+                                            .buttonStyle(.pagesHit)
+                                            .help("自存色 \(hex.uppercased())（右键移除）")
+                                            .contextMenu {
+                                                Button("移除自存色", role: .destructive) { model.removeCustomColor(hex) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HStack {
+                            Text("文字底色").font(.system(size: 12))
+                            Spacer()
+                            EditorColorWell(label: "文字底色", color: NSColor(editor.bgColor == .clear ? selectedBgColor : editor.bgColor),
+                                            onOpen: { editor.webBridge?.beginColorPicking() }) { next in
+                                selectedBgColor = Color(nsColor: next)
+                                editor.applyBgColor(native: next)
+                            }
+                            .frame(width: 44, height: 24)
+                            Button("清除") { editor.applyBgColor(nil) }
+                                .editorActionStyle()
+                                .controlSize(.small)
+                        }
+                        HStack(spacing: 5) {
+                            ForEach(bgSwatches, id: \.self) { hex in
+                                if let ns = NSColor(wxHex: hex) {
+                                    Button {
+                                        let c = Color(nsColor: ns)
+                                        selectedBgColor = c
+                                        editor.applyBgColor(c)
+                                    } label: {
+                                        Circle()
+                                            .fill(Color(nsColor: ns))
+                                            .frame(width: 18, height: 18)
+                                            .overlay(Circle().stroke(Color.primary.opacity(0.14), lineWidth: 0.6))
+                                            .frame(width: 24, height: 24)
+                                            .overlay(Circle().strokeBorder(NSColor(editor.bgColor).wxHexString == hex && editor.bgColor != .clear ? Color.primary : .clear, lineWidth: 1.5))
+                                    }
+                                    .buttonStyle(.pagesHit)
+                                    .accessibilityLabel("文字底色 " + hex)
+                                    .help("文字底色 " + hex)
+                                }
+                            }
+                            Spacer()
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            PagesSectionHeader(title: "常用样式预设")
+                            Button("存当前样式", systemImage: "plus") {
+                                model.addCustomPreset(name: "")
+                            }
+                            .editorActionStyle()
+                            .controlSize(.small)
+                        }
+                        let presets = model.prefs.customPresets ?? []
+                        if presets.isEmpty {
+                            Text("选中已调好字体与颜色的文字，点「存当前样式」即可一键复用")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                                ForEach(presets) { pr in
+                                    Button {
+                                        editor.applyCustomPreset(pr)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            if let hex = pr.color, let ns = NSColor(wxHex: hex) {
+                                                Circle().fill(Color(nsColor: ns)).frame(width: 8, height: 8)
+                                            }
+                                            Text(pr.name).font(.caption).lineLimit(1)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 5)
+                                        .padding(.horizontal, 6)
+                                        .background(RoundedRectangle(cornerRadius: 6).fill(PagesTheme.cardFill))
+                                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(PagesTheme.hairline, lineWidth: 0.75))
+                                    }
+                                    .buttonStyle(.pagesHit)
                                     .contextMenu {
-                                        Button("移除自存色", role: .destructive) { model.removeCustomColor(hex) }
+                                        Button("删除预设", role: .destructive) { model.removeCustomPreset(id: pr.id) }
                                     }
                                 }
                             }
                         }
                     }
                 }
-
-                HStack {
-                    Text("文字底色").font(.system(size: 12))
-                    Spacer()
-                    EditorColorWell(label: "文字底色", color: NSColor(editor.bgColor == .clear ? selectedBgColor : editor.bgColor),
-                                    onOpen: { editor.webBridge?.beginColorPicking() }) { next in
-                        selectedBgColor = Color(nsColor: next)
-                        editor.applyBgColor(native: next)
-                    }
-                    .frame(width: 44, height: 24)
-                    Button("清除") { editor.applyBgColor(nil) }.editorActionStyle()
-                }
-                HStack(spacing: 5) {
-                    ForEach(bgSwatches, id: \.self) { hex in
-                        if let ns = NSColor(wxHex: hex) {
-                            Button {
-                                let c = Color(nsColor: ns)
-                                selectedBgColor = c
-                                editor.applyBgColor(c)
-                            } label: {
-                                Circle()
-                                    .fill(Color(nsColor: ns))
-                                    .frame(width: 18, height: 18)
-                                    .overlay(Circle().stroke(Color.primary.opacity(0.14), lineWidth: 0.6))
-                                    .frame(width: 24, height: 24)
-                                    .overlay(Circle().strokeBorder(NSColor(editor.bgColor).wxHexString == hex && editor.bgColor != .clear ? Color.primary : .clear, lineWidth: 1.5))
-                            }
-                            .buttonStyle(.pagesHit)
-                            .accessibilityLabel("文字底色 " + hex)
-                            .help("文字底色 " + hex)
-                        }
-                    }
-                    Spacer()
-                }
-            }
-
-            Divider().opacity(0.55)
-
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    PagesSectionHeader(title: "常用样式预设")
-                    Button("存当前样式", systemImage: "plus") {
-                        model.addCustomPreset(name: "")
-                    }
-                    .editorActionStyle()
-                }
-                let presets = model.prefs.customPresets ?? []
-                if presets.isEmpty {
-                    Text("选中已调好字体与颜色的文字，点「存当前样式」即可一键复用")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                } else {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                        ForEach(presets) { pr in
-                            Button {
-                                editor.applyCustomPreset(pr)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    if let hex = pr.color, let ns = NSColor(wxHex: hex) {
-                                        Circle().fill(Color(nsColor: ns)).frame(width: 8, height: 8)
-                                    }
-                                    Text(pr.name).font(.caption).lineLimit(1)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 5)
-                                .padding(.horizontal, 6)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(PagesTheme.cardFill))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(PagesTheme.hairline, lineWidth: 0.75))
-                            }
-                            .buttonStyle(.pagesHit)
-                            .contextMenu {
-                                Button("删除预设", role: .destructive) { model.removeCustomPreset(id: pr.id) }
-                            }
-                        }
-                    }
-                }
+                .padding(.top, 10)
+            } label: {
+                Text("精细单字微调（字体 / 字号 / 调色）")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -1338,6 +1350,20 @@ struct NativeRightInspector: View {
     private var layoutSubTab: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
+                PagesSectionHeader(title: "整篇版式呼吸感")
+                docPickerRow("段落版式", selection: Binding(
+                    get: { model.currentDoc.layout ?? "standard" },
+                    set: { model.currentDoc.layout = $0; model.scheduleAutoSave(); model.refreshPreviewIfVisible() }
+                )) {
+                    ForEach(WechatLayoutPreset.allCases) { lp in
+                        Text(lp.displayName).tag(lp.rawValue)
+                    }
+                }
+            }
+
+            Divider().opacity(0.5)
+
+            VStack(alignment: .leading, spacing: 8) {
                 PagesSectionHeader(title: "对齐方式")
                 HStack(spacing: 2) {
                     formatButton("左对齐", icon: "text.alignleft", active: editor.alignment == .left) { editor.applyAlignment(.left) }
@@ -1346,7 +1372,8 @@ struct NativeRightInspector: View {
                     formatButton("两端对齐", icon: "text.justify", active: editor.alignment == .justified) { editor.applyAlignment(.justified) }
                 }
                 .padding(3)
-                .background(Capsule().fill(PagesTheme.pillTrack))
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(PagesTheme.pillTrack))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(PagesTheme.hairline, lineWidth: 0.6))
             }
 
             Divider().opacity(0.55)
@@ -1545,14 +1572,19 @@ struct NativeRightInspector: View {
     }
 
     private func formatButton(_ label: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(active ? PagesTheme.amberText : Color.primary)
-                .frame(maxWidth: .infinity, minHeight: 26)
-                .background(Capsule().fill(active ? PagesTheme.cardFill : Color.clear))
-                .overlay(Capsule().strokeBorder(active ? PagesTheme.amberText.opacity(0.55) : .clear))
-                .contentShape(Rectangle())
+                .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? PagesTheme.amberText : Color.primary.opacity(0.78))
+                .frame(maxWidth: .infinity, minHeight: 24)
+                .background(
+                    shape
+                        .fill(active ? PagesTheme.cardFill : Color.clear)
+                        .shadow(color: active ? Color.black.opacity(0.05) : .clear, radius: 1.5, y: 0.5)
+                )
+                .overlay(shape.strokeBorder(active ? PagesTheme.controlBorder : .clear, lineWidth: 0.65))
+                .contentShape(shape)
         }
         .buttonStyle(.pagesHit)
         .accessibilityLabel(label)
@@ -1611,8 +1643,12 @@ struct NativeRightInspector: View {
                         model.scheduleAutoSave()
                     }
                 ))
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.small)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 7).fill(PagesTheme.cardFill))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(PagesTheme.hairline, lineWidth: 0.75))
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
@@ -1633,10 +1669,11 @@ struct NativeRightInspector: View {
                         }
                     ))
                     .font(.caption)
+                    .scrollContentBackground(.hidden)
                     .frame(height: 62)
-                    .padding(3)
-                    .background(Color(nsColor: .textBackgroundColor))
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(PagesTheme.hairline, lineWidth: 1))
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(PagesTheme.cardFill))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(PagesTheme.hairline, lineWidth: 0.75))
                 }
 
                 TextField("阅读原文链接（https://）", text: Binding(
@@ -1647,8 +1684,12 @@ struct NativeRightInspector: View {
                         model.scheduleAutoSave()
                     }
                 ))
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.small)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 7).fill(PagesTheme.cardFill))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(PagesTheme.hairline, lineWidth: 0.75))
 
                 docPickerRow("留言权限", selection: Binding(
                     get: { model.currentDoc.comments ?? "" },
@@ -1660,22 +1701,23 @@ struct NativeRightInspector: View {
                 }
             }
 
-            Divider().opacity(0.55)
+            Divider().opacity(0.5)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     PagesSectionHeader(title: "固定尾注模板")
-                    Button("追加到文末") { model.appendFooterTemplate() }.editorActionStyle()
+                    Button("追加到文末") { model.appendFooterTemplate() }.editorActionStyle().controlSize(.small)
                 }
                 TextEditor(text: Binding(
                     get: { model.prefs.footerTemplate ?? "" },
                     set: { model.updateFooterTemplate($0) }
                 ))
                 .font(.caption)
+                .scrollContentBackground(.hidden)
                 .frame(height: 58)
-                .padding(3)
-                .background(Color(nsColor: .textBackgroundColor))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(PagesTheme.hairline, lineWidth: 1))
+                .padding(6)
+                .background(RoundedRectangle(cornerRadius: 7).fill(PagesTheme.cardFill))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(PagesTheme.hairline, lineWidth: 0.75))
             }
 
             Divider().opacity(0.55)

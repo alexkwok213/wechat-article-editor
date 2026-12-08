@@ -1,7 +1,9 @@
-/* Dedicated embedded WYSIWYG canvas styles for the native macOS SwiftUI shell */
+/* Dedicated embedded WYSIWYG canvas styles for the native macOS Editorial Studio shell */
 :root {
-  --pages-amber: #ed8a0d;
-  --pages-amber-soft: rgba(237, 138, 13, 0.14);
+  --pages-amber: #1e5b4c;
+  --pages-amber-soft: rgba(30, 91, 76, 0.10);
+  --editorial-paper: #fcfbf8;
+  --editorial-ink: #1c1917;
   --sheet-zoom: 1;
 }
 
@@ -12,7 +14,8 @@ body.native-embedded-canvas {
   height: 100%;
   width: 100%;
   overflow: hidden;
-  background: #ffffff !important;
+  background: var(--editorial-paper) !important;
+  color: var(--editorial-ink);
   color-scheme: light;
   -webkit-font-smoothing: antialiased;
 }
@@ -22,8 +25,8 @@ body.native-embedded-canvas #page-scroll {
   inset: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 6px 0 72px 0;
-  background: #ffffff !important;
+  padding: 6px 0 88px 0;
+  background: var(--editorial-paper) !important;
   box-sizing: border-box;
 }
 
@@ -32,8 +35,8 @@ body.native-embedded-canvas .writing-sheet {
   max-width: none !important;
   min-height: calc(100% - 12px);
   margin: 0 !important;
-  padding: 12px clamp(18px, 5vw, 48px) 48px 64px !important;
-  background: #ffffff !important;
+  padding: 14px clamp(20px, 5vw, 48px) 56px 64px !important;
+  background: var(--editorial-paper) !important;
   border: none !important;
   border-radius: 0 !important;
   box-shadow: none !important;
@@ -44,7 +47,7 @@ body.native-embedded-canvas .writing-sheet {
 
 body.native-embedded-canvas #doc-canvas {
   position: relative;
-  padding: 0 0 60px 0 !important;
+  padding: 0 0 64px 0 !important;
   min-height: 460px;
 }
 
@@ -63,7 +66,7 @@ body.native-embedded-canvas:has(> #doc-insertion-caret:not([hidden])) #doc-block
   z-index: 24;
   width: 2px;
   border-radius: 1px;
-  background: #236dd1;
+  background: var(--pages-amber);
   pointer-events: none;
 }
 
@@ -92,7 +95,7 @@ body.native-embedded-canvas #doc-drag:active {
   cursor: grabbing !important;
 }
 
-/* Apple Pages warm amber accents for gutter, drop indicator, and floating bars */
+/* Editorial pine accents for gutter, drop indicator, and floating bars */
 body.native-embedded-canvas #doc-gutter {
   left: -56px !important;
   z-index: 25;
@@ -106,7 +109,7 @@ body.native-embedded-canvas #doc-drag:hover {
 
 body.native-embedded-canvas #doc-drop-line {
   background: var(--pages-amber) !important;
-  height: 2.5px !important;
+  height: 2px !important;
   border-radius: 2px;
 }
 
@@ -115,19 +118,20 @@ body.native-embedded-canvas #selection-tools {
   display: none !important;
 }
 
+/* Dark obsidian editorial floating pill for text selection */
 body.native-embedded-canvas #quick-selection-bar {
   position: fixed;
   z-index: 40;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
+  gap: 3px;
+  padding: 4px 7px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  background: rgba(28, 25, 23, 0.94);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
 }
 
 body.native-embedded-canvas #quick-selection-bar[hidden] {
@@ -135,41 +139,42 @@ body.native-embedded-canvas #quick-selection-bar[hidden] {
 }
 
 body.native-embedded-canvas #quick-selection-bar button {
-  min-width: 24px;
-  height: 24px;
-  padding: 0 5px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
   border: none;
-  border-radius: 6px;
+  border-radius: 999px;
   background: transparent;
-  color: #1d1d1f;
+  color: rgba(250, 249, 246, 0.92);
   font-size: 12px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 body.native-embedded-canvas #quick-selection-bar button:hover {
-  background: var(--pages-amber-soft);
-  color: var(--pages-amber);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
 }
 
 body.native-embedded-canvas #quick-selection-bar button.is-active {
-  color: var(--pages-amber);
-  background: var(--pages-amber-soft);
+  color: #1c1917;
+  background: #faf9f6;
   font-weight: 700;
 }
 
 body.native-embedded-canvas #quick-selection-bar .q-sep {
   width: 1px;
   height: 13px;
-  background: rgba(0, 0, 0, 0.1);
+  background: rgba(255, 255, 255, 0.16);
   margin: 0 2px;
 }
 
-/* Component inline editable fields: clean subtle amber focus outline */
+/* Component inline editable fields: clean subtle focus outline */
 body.native-embedded-canvas .wx-inline-field:focus {
-  outline: 1.5px solid rgba(237, 138, 13, 0.55);
+  outline: 1.5px solid rgba(30, 91, 76, 0.45);
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -207,11 +212,12 @@ body.native-embedded-canvas .wx-component-bar {
   z-index: 3;
   max-width: 100%;
   margin: 0;
-  padding: 3px;
+  padding: 4px;
   gap: 5px;
-  border-radius: 15px;
-  background: #fff;
-  box-shadow: 0 1px 5px #0002;
+  border-radius: 10px;
+  background: var(--editorial-paper);
+  border: 1px solid rgba(28, 25, 23, 0.11);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
   pointer-events: none;
 }
 body.native-embedded-canvas .wx-component-node:is(:hover, :focus-within, .ProseMirror-selectednode) .wx-component-bar,
@@ -223,21 +229,126 @@ body.native-embedded-canvas .wx-component-badge {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #665344;
+  color: #57534e;
   background: transparent;
 }
-body.native-embedded-canvas .wx-component-btns { gap: 3px; }
+body.native-embedded-canvas .wx-component-btns { gap: 4px; }
 body.native-embedded-canvas :is(.wx-node-btn, .wx-style-select) {
   min-height: 26px;
-  padding: 3px 8px;
-  border: 0;
-  border-radius: 999px;
-  background: #f1f1f2;
-  color: #343436;
-  box-shadow: none;
-  font: 500 12px/1.4 -apple-system, "PingFang SC", sans-serif;
+  padding: 0 9.5px;
+  border: 1px solid rgba(28, 25, 23, 0.13);
+  border-radius: 7px;
+  background: #fefdfb;
+  color: #292524;
+  box-shadow: 0 1px 1.5px rgba(28, 25, 23, 0.05);
+  font: 500 11.5px/24px -apple-system, "PingFang SC", sans-serif;
   white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
 }
-body.native-embedded-canvas :is(.wx-node-btn, .wx-style-select):hover { background: #f6e7d5; }
-body.native-embedded-canvas .wx-node-btn.danger:hover { color: #a12d26; background: #fae7e4; }
-body.native-embedded-canvas .tiptap-canvas .ProseMirror-selectednode { outline: 1.5px solid #b16d23; }
+body.native-embedded-canvas :is(.wx-node-btn, .wx-style-select):hover {
+  background: #f6f4ef;
+  border-color: rgba(28, 25, 23, 0.22);
+  color: #1c1917;
+}
+body.native-embedded-canvas :is(.wx-node-btn, .wx-style-select):active {
+  transform: scale(0.985);
+}
+body.native-embedded-canvas .wx-node-btn.danger:hover {
+  color: #a12d26;
+  background: #fdf2f0;
+  border-color: rgba(161, 45, 38, 0.28);
+}
+body.native-embedded-canvas .tiptap-canvas .ProseMirror-selectednode { outline: 1.5px solid var(--pages-amber); }
+
+/* Editorial polish for embedded find bar, slash menu, and pasted screenshots */
+body.native-embedded-canvas #find-bar {
+  background: rgba(252, 251, 248, 0.96) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(28, 25, 23, 0.09) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.12) !important;
+}
+
+body.native-embedded-canvas #find-bar input {
+  background: rgba(28, 25, 23, 0.045) !important;
+  border: 1px solid rgba(28, 25, 23, 0.08) !important;
+  border-radius: 7px !important;
+  color: var(--editorial-ink) !important;
+}
+
+body.native-embedded-canvas #doc-menu,
+body.native-embedded-canvas #table-tools {
+  background: rgba(252, 251, 248, 0.98) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(28, 25, 23, 0.09) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14) !important;
+}
+
+body.native-embedded-canvas #doc-menu button:hover,
+body.native-embedded-canvas #doc-menu button.is-active {
+  background: var(--pages-amber-soft) !important;
+  color: var(--pages-amber) !important;
+}
+
+body.native-embedded-canvas .wx-image-node img {
+  border-radius: 8px;
+  box-shadow: 0 2px 12px rgba(28, 25, 23, 0.06);
+}
+
+/* Editorial visual component editor form */
+body.native-embedded-canvas .wx-component-form {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(246, 245, 242, 0.85);
+  border: 1px dashed rgba(28, 25, 23, 0.14);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+body.native-embedded-canvas .wx-component-form.wx-gallery-drop {
+  border-color: var(--pages-amber);
+  background: var(--pages-amber-soft);
+}
+
+body.native-embedded-canvas .wx-form-input {
+  background: #fcfbf8 !important;
+  border: 1px solid rgba(28, 25, 23, 0.12) !important;
+  border-radius: 8px !important;
+  color: var(--editorial-ink) !important;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+body.native-embedded-canvas .wx-form-input:focus {
+  outline: none !important;
+  border-color: var(--pages-amber) !important;
+  box-shadow: 0 0 0 2.5px var(--pages-amber-soft) !important;
+}
+
+body.native-embedded-canvas .wx-form-thumb {
+  border-radius: 6px !important;
+  object-fit: cover;
+  border: 1px solid rgba(28, 25, 23, 0.08);
+}
+
+body.native-embedded-canvas .wx-node-btn-primary {
+  background: #1c1917 !important;
+  border-color: #1c1917 !important;
+  color: #fcfbf8 !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.16) !important;
+}
+
+body.native-embedded-canvas .wx-node-btn-primary:hover {
+  background: #2f2a27 !important;
+  border-color: #2f2a27 !important;
+  color: #ffffff !important;
+}
+
+body.native-embedded-canvas .wx-form-hint {
+  font-size: 11px;
+  color: #78716c;
+  margin-left: auto;
+}

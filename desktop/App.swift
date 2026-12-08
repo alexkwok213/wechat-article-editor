@@ -268,6 +268,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
     }
 
     @objc private func userGuide() { openLocalWebPage(path: "/desktop-guide", title: "使用指南", isClassic: false) }
+    @objc private func openAICopilot() { workspace.showAISheet = true }
     @objc private func continueInCodex() { Task { await workspace.continueInCodex() } }
     @objc private func copyAIHandoff() { Task { await workspace.copyAIHandoff() } }
     @objc private func copyMCPConfiguration() { workspace.copyMCPConfiguration() }
@@ -483,11 +484,12 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
         account.addItem(.separator())
         item(account, "编辑文章封面…", #selector(menuOpenCover))
         item(account, "推文排版体检…", #selector(menuOpenPreflight), key: "k", mods: [.command, .shift])
-        item(account, "上传", #selector(menuOpenPublish), key: "p", mods: [.command, .shift])
+        item(account, "打开发行台…", #selector(menuOpenPublish), key: "p", mods: [.command, .shift])
         account.addItem(.separator())
         item(account, "微信后台组件说明…", #selector(menuOpenWechatTools))
 
         let ai = submenu("AI")
+        item(ai, "唤起 AI 副总编…", #selector(openAICopilot), key: "j")
         if WorkspaceModel.codexApplication != nil {
             item(ai, "在 Codex 中继续", #selector(continueInCodex))
         }

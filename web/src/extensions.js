@@ -363,7 +363,10 @@ const PAIRED_LABELS = {
   rec: ['推荐栏标题', '往期文章列表'],
   compare: ['A 栏', 'B 栏'],
   quote: ['引语正文', '出处 / 署名'],
-  reveal: ['问题', '揭晓答案']
+  reveal: ['问题', '揭晓答案'],
+  terminal: ['终端窗口标题', '命令行内容（每行一条）'],
+  curtain: ['幕布标题（引导点击）', '隐藏内容（拉开后显示）'],
+  beforeafter: ['改造前（默认显示）', '改造后（点击切换显示）']
 };
 
 function el(tag, cls, text) {
@@ -373,7 +376,7 @@ function el(tag, cls, text) {
   return node;
 }
 
-export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, getOptions }) {
+export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, getOptions, onUploadImages }) {
   return Node.create({
     name: 'wechatComponent',
     group: 'block',
@@ -676,14 +679,14 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
             return;
           }
 
-          if (PAIRED_LABELS[name]) {
-            const [labelA, labelB] = PAIRED_LABELS[name];
+          if (PAIRED_LABELS[currentNode.attrs.name] || PAIRED_LABELS[name]) {
+            const [labelA, labelB] = PAIRED_LABELS[currentNode.attrs.name] || PAIRED_LABELS[name];
             const grid = el('div', 'wx-form-pair');
             for (const [key, label] of [['first', labelA], ['second', labelB]]) {
               const field = el('label', 'wx-form-field');
               field.append(el('span', 'wx-form-label', label));
               const ta = el('textarea', 'wx-form-input');
-              ta.rows = name === 'quote' && key === 'second' ? 1 : 3;
+              ta.rows = (name === 'quote' && key === 'second') || (currentNode.attrs.name === 'terminal' && key === 'first') ? 1 : 3;
               ta.value = draftData[key] || '';
               ta.oninput = () => { draftData[key] = ta.value; syncFormChange(); };
               field.append(ta);
@@ -691,7 +694,7 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
             }
             formWrap.append(grid);
             if (name === 'compare') {
-              const swapBtn = el('button', 'wx-node-btn', '⇄ 互换左右栏');
+              const swapBtn = el('button', 'wx-node-btn', '⇄ 互换对照内容');
               swapBtn.type = 'button';
               swapBtn.addEventListener('click', () => {
                 [draftData.first, draftData.second] = [draftData.second, draftData.first];
@@ -723,6 +726,14 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
                 syncFormChange();
                 buildForm();
               });
+              const down = el('button', 'wx-node-btn', '↓');
+              down.type = 'button';
+              down.disabled = idx === draftData.items.length - 1;
+              down.addEventListener('click', () => {
+                [draftData.items[idx + 1], draftData.items[idx]] = [draftData.items[idx], draftData.items[idx + 1]];
+                syncFormChange();
+                buildForm();
+              });
               const rm = el('button', 'wx-node-btn danger', '×');
               rm.type = 'button';
               rm.disabled = draftData.items.length <= 1;
@@ -731,7 +742,7 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
                 syncFormChange();
                 buildForm();
               });
-              row.append(input, up, rm);
+              row.append(input, up, down, rm);
               list.append(row);
             });
             const add = el('button', 'wx-node-btn', '+ 添加步骤');
@@ -750,19 +761,36 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
           if (name === 'timeline' || name === 'metrics') {
             const isMetrics = name === 'metrics';
             const isPercent = currentNode.attrs.name === 'percentbars';
+            const isBenchmark = currentNode.attrs.name === 'benchmark';
             const list = el('div', 'wx-form-list');
             draftData.items.forEach((item, idx) => {
               const row = el('div', 'wx-form-row wx-form-timeline');
               const timeInput = el('input', 'wx-form-input');
               timeInput.type = 'text';
-              timeInput.placeholder = isPercent ? '百分比，如 75%' : (isMetrics ? '核心数值' : '时间节点');
+              timeInput.placeholder = isBenchmark ? '跑分数值，如 94' : (isPercent ? '百分比，如 75%' : (isMetrics ? '核心数值' : '时间节点'));
               timeInput.value = item.time;
               timeInput.oninput = () => { draftData.items[idx].time = timeInput.value; syncFormChange(); };
               const eventInput = el('input', 'wx-form-input');
               eventInput.type = 'text';
-              eventInput.placeholder = isMetrics ? '指标说明' : '事件说明';
+              eventInput.placeholder = isBenchmark ? '模型或项目名称' : (isMetrics ? '指标说明' : '事件说明');
               eventInput.value = item.event;
               eventInput.oninput = () => { draftData.items[idx].event = eventInput.value; syncFormChange(); };
+              const up = el('button', 'wx-node-btn', '↑');
+              up.type = 'button';
+              up.disabled = idx === 0;
+              up.addEventListener('click', () => {
+                [draftData.items[idx - 1], draftData.items[idx]] = [draftData.items[idx], draftData.items[idx - 1]];
+                syncFormChange();
+                buildForm();
+              });
+              const down = el('button', 'wx-node-btn', '↓');
+              down.type = 'button';
+              down.disabled = idx === draftData.items.length - 1;
+              down.addEventListener('click', () => {
+                [draftData.items[idx + 1], draftData.items[idx]] = [draftData.items[idx], draftData.items[idx + 1]];
+                syncFormChange();
+                buildForm();
+              });
               const rm = el('button', 'wx-node-btn danger', '×');
               rm.type = 'button';
               rm.disabled = draftData.items.length <= 1;
@@ -771,13 +799,13 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
                 syncFormChange();
                 buildForm();
               });
-              row.append(timeInput, eventInput, rm);
+              row.append(timeInput, eventInput, up, down, rm);
               list.append(row);
             });
-            const add = el('button', 'wx-node-btn', isMetrics ? '+ 添加指标项' : '+ 添加时间节点');
+            const add = el('button', 'wx-node-btn', isBenchmark ? '+ 添加对比项' : (isMetrics ? '+ 添加指标项' : '+ 添加时间节点'));
             add.type = 'button';
             add.addEventListener('click', () => {
-              draftData.items.push(isMetrics ? { time: isPercent ? '—' : '99%', event: '指标说明' } : { time: '新节点', event: '填写事件内容' });
+              draftData.items.push(isBenchmark ? { time: '88', event: '新对比模型' } : (isMetrics ? { time: isPercent ? '—' : '99%', event: '指标说明' } : { time: '新节点', event: '填写事件内容' }));
               syncFormChange();
               buildForm();
             });
@@ -789,6 +817,19 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
           if (name === 'gallery') {
             const assets = getAssets ? getAssets() : [];
             const list = el('div', 'wx-form-list');
+            const appendUploadedFiles = files => {
+              const imgs = Array.from(files || []).filter(f => f.type?.startsWith('image/') || /\.(png|jpe?g|gif|webp|heic)$/i.test(f.name || ''));
+              if (!imgs.length || !onUploadImages) return;
+              onUploadImages(imgs, names => {
+                if (!Array.isArray(names) || !names.length) return false;
+                for (const uploadedName of names) {
+                  draftData.items.push({ src: uploadedName, caption: '图 ' + (draftData.items.length + 1) });
+                }
+                syncFormChange();
+                buildForm();
+                return true;
+              });
+            };
             draftData.items.forEach((item, idx) => {
               const row = el('div', 'wx-form-row wx-form-gallery');
               const thumb = el('img', 'wx-form-thumb');
@@ -832,17 +873,58 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
               up.type = 'button';
               up.disabled = idx === 0;
               up.setAttribute('aria-label', '上移第 ' + (idx + 1) + ' 张图片');
-              rm.setAttribute('aria-label', '移除第 ' + (idx + 1) + ' 张图片');
               up.addEventListener('click', () => {
                 [draftData.items[idx - 1], draftData.items[idx]] = [draftData.items[idx], draftData.items[idx - 1]];
                 syncFormChange();
                 buildForm();
               });
-              actions.append(up, rm);
+              const down = el('button', 'wx-node-btn', '↓');
+              down.type = 'button';
+              down.disabled = idx === draftData.items.length - 1;
+              down.setAttribute('aria-label', '下移第 ' + (idx + 1) + ' 张图片');
+              down.addEventListener('click', () => {
+                [draftData.items[idx + 1], draftData.items[idx]] = [draftData.items[idx], draftData.items[idx + 1]];
+                syncFormChange();
+                buildForm();
+              });
+              rm.setAttribute('aria-label', '移除第 ' + (idx + 1) + ' 张图片');
+              actions.append(up, down, rm);
               row.append(thumb, srcControl, capInput, actions);
               list.append(row);
             });
-            const add = el('button', 'wx-node-btn', '+ 添加图片');
+            const foot = el('div', 'wx-form-foot');
+            if (onUploadImages) {
+              const fileInput = el('input');
+              fileInput.type = 'file';
+              fileInput.accept = 'image/png,image/jpeg,image/gif,image/webp,image/heic';
+              fileInput.multiple = true;
+              fileInput.hidden = true;
+              fileInput.onchange = () => {
+                if (fileInput.files?.length) appendUploadedFiles(fileInput.files);
+                fileInput.value = '';
+              };
+              const uploadBtn = el('button', 'wx-node-btn wx-node-btn-primary', '+ 上传本地新图');
+              uploadBtn.type = 'button';
+              uploadBtn.addEventListener('click', () => fileInput.click());
+              foot.append(fileInput, uploadBtn);
+              formWrap.ondragover = e => {
+                if (Array.from(e.dataTransfer?.types || []).includes('Files')) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  formWrap.classList.add('wx-gallery-drop');
+                }
+              };
+              formWrap.ondragleave = () => formWrap.classList.remove('wx-gallery-drop');
+              formWrap.ondrop = e => {
+                formWrap.classList.remove('wx-gallery-drop');
+                if (e.dataTransfer?.files?.length) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  appendUploadedFiles(e.dataTransfer.files);
+                }
+              };
+            }
+            const add = el('button', 'wx-node-btn', '+ 从素材库添加');
             add.type = 'button';
             add.addEventListener('click', () => {
               const fallback = assets[draftData.items.length % Math.max(1, assets.length)] || assets[0] || '图片.jpg';
@@ -850,8 +932,11 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
               syncFormChange();
               buildForm();
             });
-            formWrap.append(list, el('div', 'wx-form-foot'));
-            formWrap.lastChild.append(add);
+            foot.append(add);
+            if (onUploadImages) {
+              foot.append(el('span', 'wx-form-hint', '支持直接拖入本地图片'));
+            }
+            formWrap.append(list, foot);
           }
         }
 
