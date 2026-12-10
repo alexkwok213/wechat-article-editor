@@ -1,5 +1,5 @@
 import { FONT_STACKS } from './markdown.js';
-import { effects, effectPattern } from '../../lib/effects.mjs';
+import { effects, effectPattern, imageAlignments, imageWidth } from '../../lib/effects.mjs';
 'use strict';
 
 export const SLASH_COMMANDS = [
@@ -111,6 +111,10 @@ function sanitizeNode(node, doc) {
   if (tag === 'FIGURE' && node.hasAttribute('data-wx-image')) {
     const out = doc.createElement('figure');
     out.dataset.wxImage = node.dataset.wxImage;
+    const width = imageWidth(node.dataset.imageWidth);
+    if (width) out.dataset.imageWidth = width;
+    if (imageAlignments.includes(node.dataset.imageAlign)) out.dataset.imageAlign = node.dataset.imageAlign;
+    if (['left', 'center', 'right', 'justify'].includes(node.dataset.captionAlign)) out.dataset.captionAlign = node.dataset.captionAlign;
     const image = doc.createElement('img');
     image.alt = node.querySelector('img')?.alt || '';
     out.append(image);

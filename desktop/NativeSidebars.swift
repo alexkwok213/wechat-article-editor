@@ -18,6 +18,7 @@ struct NativeLeftSidebar: View {
     @State private var newSnippetTitle: String = ""
     @State private var newSnippetBody: String = ""
     @State private var isAssetDropTargeted: Bool = false
+    @State private var isMarkdownDropTargeted: Bool = false
 
     private let effectCategories: [(id: String, name: String)] = [
         ("all", "全部"), ("title", "标题"), ("card", "卡片"), ("image", "图片"),
@@ -144,121 +145,7 @@ struct NativeLeftSidebar: View {
             }
 
             if docsSubTab == 0 {
-                VStack(spacing: 7) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 14)
-                        TextField("搜索本机文稿…", text: $model.searchQuery)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12))
-                        if !model.searchQuery.isEmpty {
-                            Button {
-                                model.searchQuery = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.pagesHit)
-                        }
-                    }
-                    .padding(.leading, 9)
-                    .padding(.trailing, 8)
-                    .padding(.vertical, 5.5)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(PagesTheme.cardFill))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(PagesTheme.hairline, lineWidth: 0.75))
-
-                    HStack(spacing: 6) {
-                        Button {
-                            model.pickAndImportMarkdown()
-                        } label: {
-                            Label("导入", systemImage: "square.and.arrow.down")
-                        }
-                        .help("导入 Markdown 文稿及本地配图")
-
-                        Button {
-                            model.revealArticlesFolderInFinder(articleID: model.selectedArticleId)
-                        } label: {
-                            Label("打开文件夹", systemImage: "folder")
-                        }
-                        .help("在访达中定位原 Markdown 或打开文稿文件夹")
-
-                        Spacer(minLength: 0)
-
-                        Button {
-                            Task { await model.createNewArticle() }
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel("新建文稿")
-                        .help("新建文稿")
-                    }
-                    .editorActionStyle()
-                    .controlSize(.small)
-                }
-                .padding(.horizontal, 12)
-
-                ScrollView {
-                    LazyVStack(spacing: 4) {
-                        if model.filteredArticles.isEmpty {
-                            Text(model.searchQuery.isEmpty ? "暂无本机文稿" : "未找到匹配的文稿")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .padding(.top, 36)
-                        } else {
-                            ForEach(model.filteredArticles) { item in
-                                let isSelected = model.selectedArticleId == item.id
-                                Button {
-                                    Task { await model.openArticle(id: item.id) }
-                                } label: {
-                                    HStack(spacing: 9) {
-                                        RoundedRectangle(cornerRadius: 1.5)
-                                            .fill(isSelected ? PagesTheme.ink : Color.clear)
-                                            .frame(width: 2.5, height: 22)
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(item.displayTitle)
-                                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                                                .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.85))
-                                                .lineLimit(1)
-                                            Text(Self.articleSubtitle(item.updatedAt))
-                                                .font(.system(size: 10.5))
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer(minLength: 0)
-                                    }
-                                    .padding(.leading, 6)
-                                    .padding(.trailing, 10)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 9)
-                                            .fill(isSelected ? PagesTheme.cardFill : Color.clear)
-                                            .shadow(color: isSelected ? Color.black.opacity(0.045) : .clear, radius: 3, y: 1)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 9)
-                                            .stroke(isSelected ? PagesTheme.hairline : Color.clear, lineWidth: 0.6)
-                                    )
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.pagesHit)
-                                .contextMenu {
-                                    Button("打开") { Task { await model.openArticle(id: item.id) } }
-                                    Button("打开所在文件夹") { model.revealArticlesFolderInFinder(articleID: item.id) }
-                                    Button("复制副本") { Task { await model.duplicateArticle(id: item.id, title: item.displayTitle) } }
-                                    Divider()
-                                    Button("删除文稿", role: .destructive) {
-                                        Task { await model.deleteArticle(id: item.id, title: item.displayTitle) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 14)
-                }
+                localDocsPane
             } else if docsSubTab == 1 {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
@@ -351,6 +238,158 @@ struct NativeLeftSidebar: View {
                 }
             }
         }
+    }
+
+    private var localDocsPane: some View {
+        VStack(spacing: 10) {
+            VStack(spacing: 7) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 14)
+                    TextField("搜索本机文稿…", text: $model.searchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                    if !model.searchQuery.isEmpty {
+                        Button {
+                            model.searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.pagesHit)
+                    }
+                }
+                .padding(.leading, 9)
+                .padding(.trailing, 8)
+                .padding(.vertical, 5.5)
+                .background(RoundedRectangle(cornerRadius: 7).fill(PagesTheme.cardFill))
+                .overlay(RoundedRectangle(cornerRadius: 7).stroke(PagesTheme.hairline, lineWidth: 0.75))
+
+                HStack(spacing: 6) {
+                    Button {
+                        model.pickAndImportMarkdown()
+                    } label: {
+                        Label("导入", systemImage: "square.and.arrow.down")
+                    }
+                    .help("导入 Markdown 文稿及本地配图，也可拖入文件")
+
+                    Button {
+                        model.revealArticlesFolderInFinder(articleID: model.selectedArticleId)
+                    } label: {
+                        Label("打开文件夹", systemImage: "folder")
+                    }
+                    .help("在访达中定位原 Markdown 或打开文稿文件夹")
+
+                    Spacer(minLength: 0)
+
+                    Button {
+                        Task { await model.createNewArticle() }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("新建文稿")
+                    .help("新建文稿")
+                }
+                .editorActionStyle()
+                .controlSize(.small)
+
+                Text("拖入 Markdown 文稿")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(isMarkdownDropTargeted ? PagesTheme.amberSoft : .clear))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(
+                        isMarkdownDropTargeted ? PagesTheme.amber : PagesTheme.hairline,
+                        style: StrokeStyle(lineWidth: 1, dash: [4, 3])
+                    ))
+            }
+            .padding(.horizontal, 12)
+
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    if model.filteredArticles.isEmpty {
+                        Text(model.searchQuery.isEmpty ? "暂无本机文稿" : "未找到匹配的文稿")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 36)
+                    } else {
+                        ForEach(model.filteredArticles) { item in
+                            let isSelected = model.selectedArticleId == item.id
+                            Button {
+                                Task { await model.openArticle(id: item.id) }
+                            } label: {
+                                HStack(spacing: 9) {
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(isSelected ? PagesTheme.ink : Color.clear)
+                                        .frame(width: 2.5, height: 22)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.displayTitle)
+                                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                                            .foregroundStyle(Color.primary.opacity(isSelected ? 1.0 : 0.85))
+                                            .lineLimit(1)
+                                        Text(Self.articleSubtitle(item.updatedAt))
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.leading, 6)
+                                .padding(.trailing, 10)
+                                .padding(.vertical, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 9)
+                                        .fill(isSelected ? PagesTheme.cardFill : Color.clear)
+                                        .shadow(color: isSelected ? Color.black.opacity(0.045) : .clear, radius: 3, y: 1)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9)
+                                        .stroke(isSelected ? PagesTheme.hairline : Color.clear, lineWidth: 0.6)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.pagesHit)
+                            .contextMenu {
+                                Button("打开") { Task { await model.openArticle(id: item.id) } }
+                                Button("打开所在文件夹") { model.revealArticlesFolderInFinder(articleID: item.id) }
+                                Button("复制副本") { Task { await model.duplicateArticle(id: item.id, title: item.displayTitle) } }
+                                Divider()
+                                Button("删除文稿", role: .destructive) {
+                                    Task { await model.deleteArticle(id: item.id, title: item.displayTitle) }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 14)
+            }
+        }
+        .contentShape(Rectangle())
+        .onDrop(of: [.fileURL], isTargeted: $isMarkdownDropTargeted, perform: handleDroppedMarkdown)
+    }
+
+    private func handleDroppedMarkdown(_ providers: [NSItemProvider]) -> Bool {
+        guard let provider = providers.first else { return false }
+        guard providers.count == 1 else {
+            model.showToast("每次请拖入一篇 Markdown 文稿")
+            return false
+        }
+        provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+            let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+            Task { @MainActor in
+                guard let url, url.isFileURL else {
+                    model.showToast("无法读取拖入的文件")
+                    return
+                }
+                await model.importMarkdownFile(url: url)
+            }
+        }
+        return true
     }
 
     // MARK: - 3. Templates / Effects / Skeletons

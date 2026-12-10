@@ -1,8 +1,9 @@
 'use strict';
 
-import { effectPattern, effectById, formFor } from '../../lib/effects.mjs';
+import { effectPattern, effectById, formFor, imageAlignments, imageWidth } from '../../lib/effects.mjs';
 
 import { Mark, Node } from '@tiptap/core';
+import { closeHistory } from '@tiptap/pm/history';
 import { NodeSelection, Plugin, Selection, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { FONT_STACKS } from './markdown.js';
@@ -180,6 +181,151 @@ export const WechatImageRow = Node.create({
   renderHTML() { return ['div', { class: 'wx-image-row', 'data-wx-image-row': '' }, 0]; }
 });
 
+function selectImageBlock(editor, getPos) {
+  const pos = getPos();
+  if (typeof pos !== 'number' || !editor.isEditable) return;
+  const selection = NodeSelection.create(editor.state.doc, pos);
+  if (!selection.eq(editor.state.selection)) {
+    editor.view.dispatch(editor.state.tr.setSelection(selection).setMeta('pointer', true));
+  }
+  editor.view.focus();
+}
+
+function addImageEditor(img, container, { onSelect, onChange, actions, canAlign = true }) {
+  const frame = el('span', 'wx-image-sizing');
+  for (const prop of ['width', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'flex']) {
+    frame.style[prop] = img.style[prop];
+    img.style[prop] = '';
+  }
+  img.replaceWith(frame);
+  container.classList.add('wx-image-editable');
+  frame.append(img);
+  img.addEventListener('click', event => {
+    if (!event.shiftKey && !event.metaKey && !event.ctrlKey) onSelect();
+  });
+
+  const tools = el('div', 'wx-image-tools');
+  tools.setAttribute('role', 'group');
+  tools.setAttribute('aria-label', '图片编辑');
+  const alignButtons = new Map();
+  const defaultAlign = frame.style.marginLeft === 'auto' && frame.style.marginRight === 'auto' ? 'center' : 'left';
+  if (canAlign) {
+    const labels = { left: '图片靠左', center: '图片居中', right: '图片靠右' };
+    for (const align of imageAlignments) {
+      const button = el('button', 'wx-image-align');
+      button.type = 'button';
+      button.dataset.align = align;
+      button.title = labels[align];
+      button.setAttribute('aria-label', labels[align]);
+      button.append(el('span'), el('span'), el('span'));
+      button.addEventListener('click', () => onChange('imageAlign', align));
+      alignButtons.set(align, button);
+      tools.append(button);
+    }
+  }
+  if (actions) tools.append(actions);
+  if (tools.childElementCount) container.append(tools);
+
+  function setAlignment(value) {
+    const align = imageAlignments.includes(value) ? value : defaultAlign;
+    container.dataset.imageAlign = align;
+    for (const [key, button] of alignButtons) button.setAttribute('aria-pressed', String(key === align));
+  }
+  function setSelected(selected) {
+    container.classList.toggle('is-image-selected', selected);
+  }
+
+  let drag;
+  function cancel() {
+    if (!drag) return;
+    const { originalWidth, events, handle, pointerId } = drag;
+    drag = null;
+    events.abort();
+    if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+    frame.style.width = originalWidth;
+    delete frame.dataset.resizeCursor;
+  }
+  function availableWidth() {
+    const style = getComputedStyle(container);
+    const inner = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return inner * container.getBoundingClientRect().width / container.offsetWidth;
+  }
+
+  const percent = (width, max) => Math.max(1, Math.min(100, width / max * 100));
+  const savedWidth = width => Number(width.toFixed(2));
+  const corners = [
+    ['top-left', '左上', -1, -1], ['top-right', '右上', 1, -1],
+    ['bottom-left', '左下', -1, 1], ['bottom-right', '右下', 1, 1]
+  ];
+  for (const [corner, label, horizontal, vertical] of corners) {
+    const handle = el('button', 'wx-image-resize');
+    handle.type = 'button';
+    handle.dataset.corner = corner;
+    handle.title = label + '角拖动缩放';
+    handle.setAttribute('aria-label', label + '角缩放，可用方向键');
+    frame.append(handle);
+    handle.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || drag) return;
+      const max = availableWidth();
+      const start = img.getBoundingClientRect();
+      if (!(max > 0 && start.width > 0 && start.height > 0)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const initial = percent(start.width, max);
+      let next = initial;
+      let moved = false;
+      const { pointerId, clientX, clientY } = event;
+      const travelX = horizontal * (container.dataset.imageAlign === 'center' ? 0.5 : 1);
+      const travelY = vertical * start.height / start.width;
+      const travelSquared = travelX ** 2 + travelY ** 2;
+      drag = { originalWidth: frame.style.width, events: new AbortController(), handle, pointerId };
+      const options = { signal: drag.events.signal, capture: true };
+      function resizeTo(e) {
+        const dx = e.clientX - clientX;
+        const dy = e.clientY - clientY;
+        if (!moved && Math.hypot(dx, dy) < 1) return;
+        moved = true;
+        // Each point on this diagonal keeps the original aspect ratio and alignment.
+        const delta = (dx * travelX + dy * travelY) / travelSquared;
+        next = percent(start.width + delta, max);
+        frame.style.width = next + '%';
+      }
+      frame.dataset.resizeCursor = horizontal === vertical ? 'nwse' : 'nesw';
+      if (event.isTrusted) handle.setPointerCapture(pointerId);
+      window.addEventListener('pointermove', e => {
+        if (e.pointerId === pointerId) resizeTo(e);
+      }, options);
+      window.addEventListener('pointerup', e => {
+        if (e.pointerId !== pointerId) return;
+        resizeTo(e);
+        cancel();
+        const width = savedWidth(next);
+        if (width !== savedWidth(initial)) onChange('width', width);
+      }, options);
+      window.addEventListener('keydown', e => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation();
+        cancel();
+      }, options);
+      window.addEventListener('pointercancel', e => {
+        if (e.pointerId === pointerId) cancel();
+      }, options);
+      handle.addEventListener('lostpointercapture', cancel, options);
+      window.addEventListener('blur', cancel, { signal: options.signal });
+    });
+    handle.addEventListener('keydown', e => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+      const max = availableWidth();
+      if (!(max > 0)) return;
+      e.preventDefault();
+      const delta = max * (['ArrowLeft', 'ArrowDown'].includes(e.key) ? -0.05 : 0.05);
+      onChange('width', savedWidth(percent(img.getBoundingClientRect().width + delta, max)));
+    });
+  }
+  return { frame, container, setAlignment, setSelected, cancel };
+}
+
 export function createWechatImage(assetOpt) {
   const getAssetUrl = typeof assetOpt === 'function' ? assetOpt : assetOpt.getAssetUrl;
   const getAssets = typeof assetOpt === 'function' ? null : assetOpt.getAssets;
@@ -193,18 +339,25 @@ export function createWechatImage(assetOpt) {
       return {
         src: { default: '' },
         caption: { default: '' },
-        textAlign: { default: null }
+        textAlign: { default: null },
+        width: { default: null },
+        imageAlign: { default: null }
       };
     },
     parseHTML() {
       return [{ tag: 'figure[data-wx-image]', getAttrs: el => ({
         src: el.dataset.wxImage,
         caption: el.querySelector('img')?.alt || '',
+        width: imageWidth(el.dataset.imageWidth),
+        imageAlign: imageAlignments.includes(el.dataset.imageAlign) ? el.dataset.imageAlign : null,
         textAlign: ['left', 'center', 'right', 'justify'].includes(el.dataset.captionAlign) ? el.dataset.captionAlign : null
       }) }];
     },
     renderHTML({ node }) {
-      return ['figure', { 'data-wx-image': node.attrs.src || '', 'data-caption-align': node.attrs.textAlign },
+      return ['figure', {
+        'data-wx-image': node.attrs.src || '', 'data-caption-align': node.attrs.textAlign,
+        'data-image-width': node.attrs.width, 'data-image-align': node.attrs.imageAlign
+      },
         ['img', { src: getAssetUrl(node.attrs.src || ''), alt: node.attrs.caption || '' }]];
     },
     addProseMirrorPlugins() {
@@ -247,7 +400,7 @@ export function createWechatImage(assetOpt) {
         dom.setAttribute('data-wx-image', node.attrs.src || '');
 
         const actions = document.createElement('div');
-        actions.className = 'wx-node-actions';
+        actions.className = 'wx-image-actions';
 
         const swapSelect = document.createElement('select');
         swapSelect.className = 'wx-img-swap';
@@ -310,7 +463,6 @@ export function createWechatImage(assetOpt) {
         caption.setAttribute('aria-label', '图片图注');
         caption.placeholder = '输入图注（可选）';
         caption.value = node.attrs.caption || '';
-        caption.style.textAlign = node.attrs.textAlign || '';
         caption.addEventListener('focus', () => assetOpt.onCaptionFocus?.(caption, getPos));
         caption.addEventListener('change', () => {
           const pos = getPos();
@@ -326,14 +478,39 @@ export function createWechatImage(assetOpt) {
           }
         });
 
-        dom.append(actions, img, caption);
+        dom.append(img, caption);
+        const imageEditor = addImageEditor(img, dom, {
+          actions,
+          onSelect: () => selectImageBlock(editor, getPos),
+          onChange: (key, value) => {
+            const pos = getPos();
+            if (typeof pos === 'number' && value !== currentNode.attrs[key]) {
+              editor.view.dispatch(closeHistory(editor.state.tr.setNodeAttribute(pos, key, value)));
+            }
+          }
+        });
+        function applyLayout(attrs) {
+          const width = imageWidth(attrs.width);
+          imageEditor.frame.style.width = width ? width + '%' : '';
+          imageEditor.setAlignment(attrs.imageAlign);
+          caption.style.textAlign = attrs.textAlign || attrs.imageAlign || '';
+        }
+        applyLayout(node.attrs);
         return {
           dom,
-          stopEvent: event => caption.contains(event.target) || actions.contains(event.target),
+          selectNode: () => imageEditor.setSelected(true),
+          deselectNode: () => {
+            imageEditor.cancel();
+            imageEditor.setSelected(false);
+          },
+          destroy: imageEditor.cancel,
+          stopEvent: event => caption.contains(event.target) ||
+            Boolean(event.target.closest?.('.wx-image-resize, .wx-image-tools')),
           ignoreMutation: () => true,
           update: updated => {
             if (updated.type.name !== 'wechatImage') return false;
             currentNode = updated;
+            applyLayout(updated.attrs);
             const nextUrl = getAssetUrl(updated.attrs.src || '');
             if (!nextUrl || img.getAttribute('src') !== nextUrl) {
               dom.style.flexGrow = '';
@@ -342,7 +519,6 @@ export function createWechatImage(assetOpt) {
             }
             img.alt = updated.attrs.caption || '';
             dom.dataset.wxImage = updated.attrs.src || '';
-            caption.style.textAlign = updated.attrs.textAlign || '';
             if (document.activeElement !== caption && caption.value !== (updated.attrs.caption || '')) {
               caption.value = updated.attrs.caption || '';
             }
@@ -433,6 +609,14 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
         bar.append(badge, btnWrap);
 
         const preview = el('div', 'wx-component-preview');
+        let photoEditors = [];
+        let selectedPhoto = null;
+        function selectPhoto(index) {
+          if (selectedPhoto !== index) photoEditors[selectedPhoto]?.cancel();
+          photoEditors[selectedPhoto]?.setSelected(false);
+          selectedPhoto = index;
+          photoEditors[selectedPhoto]?.setSelected(true);
+        }
         const formWrap = el('div', 'wx-component-form');
         formWrap.hidden = true;
         const editBox = el('textarea', 'wx-component-editor');
@@ -440,6 +624,12 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
         editBox.hidden = true;
 
         function renderPreview(raw) {
+          const focus = document.activeElement;
+          const focusedImage = photoEditors.findIndex(photo => photo.container.contains(focus));
+          const focusSelector = focus?.dataset.corner ? `[data-corner="${focus.dataset.corner}"]`
+            : focus?.dataset.align && `.wx-image-align[data-align="${focus.dataset.align}"]`;
+          photoEditors.forEach(photo => photo.cancel());
+          photoEditors = [];
           badge.textContent = effectById.get(currentNode.attrs.name)?.name || '自定义块';
           const paths = [];
           const resolve = name => {
@@ -464,9 +654,33 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
                 if (img.style.width === '1px') img.style.removeProperty('width');
                 if (paths[idx]) img.src = paths[idx]; else img.removeAttribute('src');
               });
+              if (formFor(currentNode.attrs.name) === 'gallery') {
+                const data = parseComponentData(currentNode.attrs.name, raw);
+                section.querySelectorAll('figure > img').forEach((img, index) => {
+                  const photo = addImageEditor(img, img.parentElement, {
+                    canAlign: currentNode.attrs.name !== 'photostory',
+                    onSelect: () => {
+                      if (!editor.isEditable || editMode !== 'none') return;
+                      selectImageBlock(editor, getPos);
+                      selectPhoto(index);
+                    },
+                    onChange: (key, value) => {
+                      const latest = parseComponentData(currentNode.attrs.name, currentNode.attrs.raw);
+                      const item = latest.items[index];
+                      if (!item || item[key] === value) return;
+                      item[key] = value;
+                      commitRawString(serializeComponentData(currentNode.attrs.name, latest), true);
+                    }
+                  });
+                  photo.setAlignment(data.items[index]?.imageAlign);
+                  photo.setSelected(index === selectedPhoto);
+                  photoEditors.push(photo);
+                });
+              }
               preview.replaceChildren(...section.childNodes);
               preview.classList.remove('wx-component-error');
               bindInlineFields();
+              if (focusSelector) photoEditors[focusedImage]?.container.querySelector(focusSelector)?.focus({ preventScroll: true });
               return;
             }
           } catch (error) {
@@ -611,15 +825,23 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
           }
         }
 
-        function commitRawString(nextRaw) {
+        function commitRawString(nextRaw, separateHistory = false) {
           const pos = getPos();
           if (typeof pos !== 'number' || nextRaw === currentNode.attrs.raw) return;
           const firstLine = nextRaw.trim().split('\n')[0] || '';
           const m = effectPattern.exec(firstLine);
-          editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, {
+          const tx = editor.state.tr.setNodeMarkup(pos, undefined, {
             name: m ? m[1] : 'raw',
             raw: nextRaw
-          }));
+          });
+          if (separateHistory) {
+            closeHistory(tx);
+            const { selection } = editor.state;
+            if (selection instanceof NodeSelection && selection.from === pos) {
+              tx.setSelection(NodeSelection.create(tx.doc, pos));
+            }
+          }
+          editor.view.dispatch(tx);
         }
 
         function syncFormChange() {
@@ -941,6 +1163,7 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
         }
 
         function setEditMode(next) {
+          if (next !== 'none') selectPhoto(null);
           editMode = next;
           formWrap.hidden = editMode !== 'form';
           editBox.hidden = editMode !== 'raw';
@@ -964,7 +1187,7 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
           if (typeof pos === 'number') editor.chain().focus().deleteRange({ from: pos, to: pos + currentNode.nodeSize }).run();
         });
         preview.addEventListener('dblclick', e => {
-          if (e.target?.closest?.('.wx-inline-field')) return;
+          if (e.target?.closest?.('.wx-inline-field, .wx-image-tools, .wx-image-resize')) return;
           setEditMode(currentNode.attrs.name === 'raw' ? 'raw' : 'form');
         });
         editBox.addEventListener('input', () => {
@@ -981,11 +1204,20 @@ export function createWechatComponent({ getAssetUrl, getAssets, renderArticle, g
 
         return {
           dom,
-          destroy: () => editor.off('restyleComponents', restyle),
+          selectNode: () => dom.classList.add('ProseMirror-selectednode'),
+          deselectNode: () => {
+            dom.classList.remove('ProseMirror-selectednode');
+            selectPhoto(null);
+          },
+          destroy: () => {
+            photoEditors.forEach(photo => photo.cancel());
+            editor.off('restyleComponents', restyle);
+          },
           stopEvent: event => {
             const t = event.target;
             const elTarget = t instanceof Element ? t : t?.parentElement;
-            return bar.contains(t) || formWrap.contains(t) || editBox.contains(t) || Boolean(elTarget?.closest('.wx-inline-field'));
+            return bar.contains(t) || formWrap.contains(t) || editBox.contains(t) ||
+              Boolean(elTarget?.closest('.wx-inline-field, .wx-image-resize, .wx-image-tools'));
           },
           ignoreMutation: () => true,
           update: updated => {

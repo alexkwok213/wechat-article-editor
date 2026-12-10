@@ -1,8 +1,6 @@
 'use strict';
 
-import { effectById, effects, formFor } from '../../lib/effects.mjs';
-
-const IMAGE_LINE_RE = /^!\[([^\]]*)\]\((.+)\)$/;
+import { effectById, effects, formFor, imageLine, imageWidth, formatImageLine } from '../../lib/effects.mjs';
 
 const PAIRED_TYPES = new Set(['compare', 'quote', 'reveal', 'card', 'shadowcard', 'qa', 'notice', 'fold', 'rec']);
 const SINGLE_TEXT_TYPES = new Set(['split', 'pilltitle', 'engage']);
@@ -72,9 +70,9 @@ export function parseComponentData(id, raw = '') {
       .map(l => l.trim())
       .filter(Boolean)
       .map(line => {
-        const m = IMAGE_LINE_RE.exec(line);
+        const m = imageLine.exec(line);
         if (!m) return { src: '', caption: line };
-        return { caption: m[1], src: m[2].trim().replace(/^<(.+)>$/, '$1') };
+        return { caption: m[1], src: m[2].trim().replace(/^<(.+)>$/, '$1'), width: imageWidth(m[3]), textAlign: m[4], imageAlign: m[5] };
       });
     return { items: items.length ? items : [{ src: '', caption: '' }] };
   }
@@ -131,11 +129,14 @@ export function serializeComponentData(id, data) {
     const items = (data?.items || [])
       .map(item => ({
         src: String(item?.src || '').trim(),
-        caption: String(item?.caption || '').replace(/[\]\r\n]/g, ' ').trim()
+        caption: String(item?.caption || '').trim(),
+        width: item?.width,
+        textAlign: item?.textAlign,
+        imageAlign: item?.imageAlign
       }))
       .filter(item => item.src);
     const list = items.length ? items : [{ src: '图片一.jpg', caption: '图 1' }];
-    return `:::${id}\n${list.map(i => `![${i.caption}](<${i.src}>)`).join('\n')}\n:::`;
+    return `:::${id}\n${list.map(formatImageLine).join('\n')}\n:::`;
   }
 
   return String(data?.raw || '');

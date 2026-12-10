@@ -79,6 +79,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var hasUnsavedChanges: Bool = false
     private var isLoadingArticle: Bool = false
     private var isSaving: Bool = false
+    private var isImportingMarkdown = false
     private var pendingSaveAfterCurrent: Bool = false
     private var saveWaiters: [CheckedContinuation<Bool, Never>] = []
     private var editGeneration = 0
@@ -369,10 +370,7 @@ final class WorkspaceModel: ObservableObject {
     func pickAndImportMarkdown() {
         let panel = NSOpenPanel()
         panel.title = "导入本地 Markdown 推文"
-        var types: [UTType] = [.plainText]
-        if let md = UTType(filenameExtension: "md") { types.insert(md, at: 0) }
-        if let markdown = UTType(filenameExtension: "markdown") { types.insert(markdown, at: 0) }
-        panel.allowedContentTypes = types
+        panel.allowedContentTypes = ["md", "markdown"].compactMap { UTType(filenameExtension: $0) } + [.plainText]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.directoryURL = backend.workspaceRoot
@@ -382,6 +380,13 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func importMarkdownFile(url: URL) async {
+        guard ["md", "markdown"].contains(url.pathExtension.lowercased()) else {
+            showToast("请选择 .md 或 .markdown 文件")
+            return
+        }
+        guard !isImportingMarkdown else { return }
+        isImportingMarkdown = true
+        defer { isImportingMarkdown = false }
         guard await flushPendingSaveBeforeSwitch() else { return }
         showToast("正在导入推文及本地配图…")
         do {

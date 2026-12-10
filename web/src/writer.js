@@ -4,7 +4,7 @@ import { Editor, Extension, markInputRule } from '@tiptap/core';
 import { closeHistory } from '@tiptap/pm/history';
 import { EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { normalizeParagraphRule, paragraphRuleCSS } from '../../lib/paragraph-styles.mjs';
-import { effectById, alerts, alertBoxStyle } from '../../lib/effects.mjs';
+import { effectById, alerts, alertBoxStyle, imageAlignments } from '../../lib/effects.mjs';
 import { parseComponentData } from './component-data.js';
 import StarterKit from '@tiptap/starter-kit';
 import { HorizontalRule } from '@tiptap/extension-horizontal-rule';
@@ -480,9 +480,12 @@ window.createDocumentWriter = function ({
 
   function getActiveState() {
     const caption = captionTarget();
+    const selection = editor.state.selection;
+    const selectedImage = selection instanceof NodeSelection && selection.node.type.name === 'wechatImage' ? selection.node : null;
     const align = caption
-      ? caption.node.attrs.textAlign || 'left'
-      : ['center', 'right', 'justify'].find(dir => editor.isActive({ textAlign: dir })) || 'left';
+      ? caption.node.attrs.textAlign || caption.node.attrs.imageAlign || 'left'
+      : selectedImage ? selectedImage.attrs.imageAlign || 'left'
+        : ['center', 'right', 'justify'].find(dir => editor.isActive({ textAlign: dir })) || 'left';
     const headingLevel = [1, 2, 3, 4, 5, 6].find(level => editor.isActive('heading', { level })) || 0;
     const {$from, $to} = editor.state.selection;
     const bodySelection = $from.depth === 1 && $to.depth === 1 && editor.isActive('paragraph');
@@ -1074,6 +1077,14 @@ window.createDocumentWriter = function ({
         const alignment = value || 'left';
         const target = captionTarget();
         if (!target) {
+          const { selection, tr } = editor.state;
+          if (selection instanceof NodeSelection && selection.node.type.name === 'wechatImage') {
+            if (!imageAlignments.includes(alignment)) return false;
+            if (selection.node.attrs.imageAlign !== alignment) {
+              editor.view.dispatch(closeHistory(tr.setNodeAttribute(selection.from, 'imageAlign', alignment)));
+            }
+            return true;
+          }
           return editor.chain().focus().setTextAlign(alignment).run();
         }
         if (!['left', 'center', 'right', 'justify'].includes(alignment)) return false;

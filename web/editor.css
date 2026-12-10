@@ -858,20 +858,65 @@ html[data-theme="dark"] .cw-saved-hint { color:#98989f; }
 .wx-image-node { position:relative; margin:22px 0; }
 .wx-image-row { display:flex; align-items:flex-start; gap:8px; margin:22px 0; }
 .wx-image-row > .wx-image-node { flex:1 1 0%; min-width:0; margin:0; }
-.wx-image-row > .wx-image-node img { width:100%; }
+.wx-image-row > .wx-image-node > .wx-image-sizing { width:100%; }
 #doc-image-drop-line { position:fixed; width:4px; background:#007aff; border-radius:4px; z-index:45; pointer-events:none; }
 #doc-image-drop-line[hidden] { display:none; }
 .wx-image-node.wx-image-range-selected { outline:2px solid #2674e8; outline-offset:3px; border-radius:6px; }
 .wx-image-node img { display:block; max-width:100%; height:auto; border-radius:5px; }
+.wx-image-editable { position:relative; --wx-image-selection:#216153; }
+.wx-image-sizing { position:relative; display:block; width:fit-content; max-width:100%; }
+.wx-image-sizing > img { width:100%; }
+.wx-image-node[data-image-align="center"] > .wx-image-sizing { margin-inline:auto; }
+.wx-image-node[data-image-align="right"] > .wx-image-sizing { margin-inline-start:auto; }
+.ProseMirror[contenteditable="true"] .wx-image-editable.is-image-selected > .wx-image-sizing {
+  outline:2px solid var(--wx-image-selection); outline-offset:1px; border-radius:5px;
+}
+.wx-image-resize {
+  display:none; position:absolute; z-index:2; width:24px; height:24px;
+  background:transparent; padding:0; border:0; touch-action:none;
+}
+.wx-image-resize::before {
+  content:""; display:block; width:8px; height:8px; border:1.5px solid var(--wx-image-selection);
+  background:#fff; border-radius:50%;
+}
+.ProseMirror[contenteditable="true"] .wx-image-editable.is-image-selected .wx-image-resize {
+  display:grid; place-items:center;
+}
+.wx-image-resize[data-corner="top-left"] { top:-12px; left:-12px; cursor:nwse-resize; }
+.wx-image-resize[data-corner="top-right"] { top:-12px; right:-12px; cursor:nesw-resize; }
+.wx-image-resize[data-corner="bottom-left"] { bottom:-12px; left:-12px; cursor:nesw-resize; }
+.wx-image-resize[data-corner="bottom-right"] { bottom:-12px; right:-12px; cursor:nwse-resize; }
+.wx-image-resize:is(:hover, :focus-visible, :active)::before { background:#d7ede5; }
+body:has(.wx-image-sizing[data-resize-cursor="nwse"]) :is(#page-scroll, .tiptap-canvas, .tiptap-canvas *) { cursor:nwse-resize !important; }
+body:has(.wx-image-sizing[data-resize-cursor="nesw"]) :is(#page-scroll, .tiptap-canvas, .tiptap-canvas *) { cursor:nesw-resize !important; }
+
+.wx-image-tools {
+  display:none; position:absolute; z-index:4; bottom:calc(100% + 7px); left:0; align-items:center;
+  gap:3px; padding:4px; border:1px solid #dcded5; border-radius:10px; background:#fffefb;
+  box-shadow:0 4px 14px #25251d1f; white-space:nowrap; color:#3b463e;
+}
+.ProseMirror[contenteditable="true"] .wx-image-editable.is-image-selected > .wx-image-tools { display:flex; }
+.wx-image-editable[data-image-align="center"] > .wx-image-tools { left:50%; transform:translateX(-50%); }
+.wx-image-editable[data-image-align="right"] > .wx-image-tools { left:auto; right:0; }
+.wx-component-preview .wx-image-tools { top:5px; bottom:auto; }
+.wx-image-actions {
+  display:flex; align-items:center; gap:4px; border-left:1px solid #e6e7e0; margin-left:2px; padding-left:5px;
+}
+.wx-image-align {
+  display:flex; flex-direction:column; justify-content:center; gap:3px; width:27px; height:27px;
+  padding:0 6px; border:0; border-radius:5px; color:inherit; background:transparent; cursor:pointer;
+}
+.wx-image-align[data-align="center"] { align-items:center; }
+.wx-image-align[data-align="right"] { align-items:flex-end; }
+.wx-image-align span { width:13px; height:1.5px; border-radius:1px; background:currentColor; }
+.wx-image-align span:nth-child(2) { width:8px; }
+.wx-image-align:hover { background:#efefe9; }
+.wx-image-align[aria-pressed="true"] { color:#125743; background:#e1eee7; }
 .wx-image-caption {
   display:block; width:100%; margin-top:7px; padding:3px 4px; border:0; border-radius:4px;
   background:transparent; color:#596c63; font-size:13px; line-height:1.6;
 }
 .wx-image-caption:focus { outline:none; background:#f3f6fb; }
-.wx-node-actions {
-  position:absolute; top:8px; right:8px; display:flex; gap:6px; opacity:0; transition:opacity .12s;
-}
-.wx-image-node:hover .wx-node-actions, .wx-image-node.ProseMirror-selectednode .wx-node-actions { opacity:1; }
 .wx-node-btn {
   padding:4px 9px; border-radius:5px; font-size:12px; font-weight:500;
   background:#ffffffeb; color:#2b313a; border:1px solid #d7dbe3; box-shadow:0 2px 6px #18223014;

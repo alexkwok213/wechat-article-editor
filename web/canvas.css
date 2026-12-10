@@ -220,8 +220,7 @@ body.native-embedded-canvas .wx-component-bar {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
   pointer-events: none;
 }
-body.native-embedded-canvas .wx-component-node:is(:hover, :focus-within, .ProseMirror-selectednode) .wx-component-bar,
-body.native-embedded-canvas .wx-image-node:focus-within .wx-node-actions {
+body.native-embedded-canvas .wx-component-node:is(:hover, :focus-within, .ProseMirror-selectednode) .wx-component-bar {
   opacity: 1;
   pointer-events: auto;
 }

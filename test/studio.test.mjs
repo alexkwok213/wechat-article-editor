@@ -73,9 +73,10 @@ test('imported Markdown keeps its source across restarts and syncs edits in both
   assert.notEqual(loaded.revision, settings.revision);
   assert.equal(loaded.digest, '编辑器摘要');
   assert.equal((await reopened.get(imported.id)).revision, loaded.revision);
+  const resize = markdown => markdown.replace(/(!\[配图\]\(.*\))/, '$1 <!-- width:62.25% -->');
   const saved = await reopened.save({id: loaded.id, revision: loaded.revision, title: '编辑器标题',
-    markdown: loaded.markdown.replace('外部修改', '编辑器修改')});
-  assert.equal(await readFile(file, 'utf8'), external.replace('外部标题', '编辑器标题').replace('外部修改', '编辑器修改'));
+    markdown: resize(loaded.markdown.replace('外部修改', '编辑器修改'))});
+  assert.equal(await readFile(file, 'utf8'), resize(external.replace('外部标题', '编辑器标题').replace('外部修改', '编辑器修改')));
   assert.equal((await reopened.get(saved.id)).revision, saved.revision);
   assert.equal((await reopened.importMarkdown({filePath: file})).id, imported.id);
   const copy = await reopened.duplicate(saved.id, {title: '编辑器副本'});

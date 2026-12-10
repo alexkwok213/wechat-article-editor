@@ -1,7 +1,7 @@
 'use strict';
 
 import { splitParagraphStyles, withParagraphStyles, namedParagraph } from '../../lib/paragraph-styles.mjs';
-import { effectPattern, imageRowLine, alertKind } from '../../lib/effects.mjs';
+import { effectPattern, imageLine, imageWidth, formatImageLine, alertKind } from '../../lib/effects.mjs';
 
 export const FONT_STACKS = {
   sans: "system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif",
@@ -17,7 +17,6 @@ export const FONT_STACKS = {
 };
 
 const ALIGN_RE = /^:::align (left|center|right|justify)$/;
-const IMAGE_RE = /^!\[([^\]]*)\]\((.+)\)$/;
 const HEADING_RE = /^(#{1,6})\s+(.+)$/;
 const LIST_RE = /^([-+*]|\d+\.)(?:\s+(.*))?$/;
 const SEP_RE = /^(?:-{3,}|\*{3,}|_{3,})$/;
@@ -122,7 +121,7 @@ function tableCells(line) {
 function isSpecialLine(lines, index) {
   const s = lines[index]?.trim() ?? '';
   if (!s) return true;
-  if (s.startsWith(':::') || FENCE_RE.test(s) || HEADING_RE.test(s) || IMAGE_RE.test(s) ||
+  if (s.startsWith(':::') || FENCE_RE.test(s) || HEADING_RE.test(s) || imageLine.test(s) ||
       SEP_RE.test(s) || s.startsWith('>') || LIST_RE.test(s)) return true;
   const row = tableCells(s);
   if (row.length) {
@@ -177,10 +176,13 @@ export function markdownToTiptap(source = '') {
       if (i < lines.length) i++;
       const rawBlock = lines.slice(startIdx, i).join('\n');
       if (s === ':::image-row' && lines[i - 1]?.trim() === ':::') {
-        const images = lines.slice(startIdx + 1, i - 1).map(line => line.trim()).filter(Boolean).map(line => imageRowLine.exec(line));
+        const images = lines.slice(startIdx + 1, i - 1).map(line => line.trim()).filter(Boolean).map(line => imageLine.exec(line));
         if (images.length && images.every(Boolean)) {
-          content.push({ type: 'wechatImageRow', content: images.map(([, caption, reference, textAlign]) => ({
-            type: 'wechatImage', attrs: { caption, src: reference.trim().replace(/^<(.+)>$/, '$1'), textAlign: textAlign || null }
+          content.push({ type: 'wechatImageRow', content: images.map(([, caption, reference, width, textAlign, imageAlign]) => ({
+            type: 'wechatImage', attrs: {
+              caption, src: reference.trim().replace(/^<(.+)>$/, '$1'), width: imageWidth(width),
+              textAlign: textAlign || null, ...(imageAlign ? { imageAlign } : {})
+            }
           })) });
           continue;
         }
@@ -235,12 +237,16 @@ export function markdownToTiptap(source = '') {
       continue;
     }
 
-    const img = IMAGE_RE.exec(s);
+    const img = imageLine.exec(s);
     if (img) {
       i++;
       const caption = img[1];
       const src = img[2].trim().replace(/^<(.+)>$/, '$1');
-      content.push({ type: 'wechatImage', attrs: withAlign({ src, caption }) });
+      const attrs = withAlign({ src, caption });
+      if (img[3]) attrs.width = imageWidth(img[3]);
+      if (img[4]) attrs.textAlign = img[4];
+      if (img[5]) attrs.imageAlign = img[5];
+      content.push({ type: 'wechatImage', attrs });
       continue;
     }
 
@@ -463,18 +469,12 @@ function serializeBlock(node, index, all, styles) {
     case 'horizontalRule':
       return '---';
     case 'wechatImage': {
-      const src = node.attrs?.src || '';
-      const caption = (node.attrs?.caption || '').replace(/[\]\n]/g, ' ');
-      return wrapAlign(`![${caption}](<${src}>)`, align);
+      return wrapAlign(formatImageLine({ ...node.attrs, textAlign: null }), align);
     }
     case 'wechatImageRow': {
       const images = node.content || [];
       if (images.length === 1) return serializeBlock(images[0]);
-      const lines = images.map(image => {
-        const md = serializeBlock({ ...image, attrs: { ...image.attrs, textAlign: null } });
-        const captionAlign = image.attrs?.textAlign;
-        return captionAlign ? `${md} <!-- align:${captionAlign} -->` : md;
-      });
+      const lines = images.map(image => formatImageLine(image.attrs));
       return `:::image-row\n${lines.join('\n')}\n:::`;
     }
     case 'wechatComponent':

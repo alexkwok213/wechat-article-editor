@@ -64,6 +64,134 @@ async function editorProbe(t, document, scenario, photo = false, embedded = fals
   assert.deepEqual(JSON.parse(stdout.trim()), []);
 }
 
+test('embedded canvas aligns and resizes selected photos and saves the layout for preview', {skip:process.platform !== 'darwin'}, async t => {
+  const markdown = [
+    '正文开头。',
+    '![单图](<小图.png>)',
+    ':::photopair\n![横图](<横.png>)\n![竖图](<竖.png>)\n:::'
+  ].join('\n\n');
+  await editorProbe(t, {title:'图片缩放', markdown}, `
+    const api = window.wxNativeCanvas;
+    const failures = [];
+    const check = (ok, label) => { if (!ok) failures.push(label); };
+    const image = caption => document.querySelector('.ProseMirror img[alt="' + caption + '"]');
+    const figure = caption => image(caption).closest('figure');
+    const align = (caption, side) => figure(caption).querySelector('.wx-image-align[data-align="' + side + '"]');
+    const position = caption => {
+      const {left, right} = image(caption).getBoundingClientRect();
+      const box = figure(caption).getBoundingClientRect();
+      return { left: left - box.left, right: box.right - right };
+    };
+    const hasOriginalRatio = img => {
+      const {width, height} = img.getBoundingClientRect();
+      return width > 1 && Math.abs(height - width * img.naturalHeight / img.naturalWidth) < 1;
+    };
+    for (const caption of ['单图', '横图', '竖图']) {
+      const img = image(caption);
+      await img.decode();
+      check(hasOriginalRatio(img), caption + '完整保留原比例');
+    }
+    check(image('单图').offsetWidth === 260, '小图按原宽显示');
+    api.setZoom(1.25);
+    const handles = () => [...figure('单图').querySelectorAll('.wx-image-resize')];
+    check(handles().length === 4 && handles().every(handle => getComputedStyle(handle).display === 'none'), '未选中时隐藏四角手柄');
+    image('单图').click();
+    check(handles().every(handle => getComputedStyle(handle).display !== 'none'), '点选后显示四角手柄');
+    check(getComputedStyle(align('单图', 'center').parentElement).display === 'flex', '点选后显示对齐工具');
+    align('单图', 'right').click();
+    check(position('单图').right < 1 && position('单图').left > 1, '图片单独右对齐');
+    align('单图', 'left').click();
+    check(position('单图').left < 1 && position('单图').right > 1, '图片单独左对齐');
+    const leftAligned = api.getMarkdown();
+    function startDrag(caption, corner) {
+      const img = image(caption);
+      const {width, height} = img.getBoundingClientRect();
+      const handle = img.parentElement.querySelector('[data-corner="' + corner + '"]');
+      const grip = handle.getBoundingClientRect();
+      const centerX = grip.left + grip.width / 2;
+      const centerY = grip.top + grip.height / 2;
+      check(getComputedStyle(handle).display !== 'none', caption + '显示缩放手柄');
+      check(handle.offsetWidth >= 24, '角点可点击区域足够大');
+      const send = (target, type, clientX, clientY) => target.dispatchEvent(new PointerEvent(type, {
+        bubbles:true, cancelable:true, pointerId:1, pointerType:'mouse', button:0, clientX, clientY
+      }));
+      send(handle, 'pointerdown', centerX, centerY);
+      const dx = (figure(caption).dataset.imageAlign === 'center' ? 0.5 : 1) * (corner.endsWith('left') ? -1 : 1);
+      const dy = height / width * (corner.startsWith('top') ? -1 : 1);
+      return (type, delta) => send(window, type, centerX + dx * delta, centerY + dy * delta);
+    }
+    function drag(caption, corner = 'bottom-right', finish = 'pointerup') {
+      const img = image(caption);
+      const width = img.getBoundingClientRect().width;
+      const gesture = startDrag(caption, corner);
+      gesture('pointermove', -width / 2);
+      check(Math.abs(img.getBoundingClientRect().width / width - 0.5) < 0.035, caption + '跟随指针等比缩小');
+      gesture(finish, -width / 2);
+    }
+    drag('单图', 'bottom-left', 'pointercancel');
+    check(api.getMarkdown() === leftAligned && image('单图').offsetWidth === 260, '取消拖动还原尺寸');
+    drag('单图');
+    check(api.getMarkdown().includes('![单图](<小图.png>) <!-- width:'), '单图宽度写入源码');
+    api.undo();
+    check(api.getMarkdown() === leftAligned, '一次撤销还原图片大小');
+    api.redo();
+    image('单图').click();
+    align('单图', 'center').click();
+    const centered = position('单图');
+    check(centered.left > 1 && Math.abs(centered.left - centered.right) < 1, '缩小的图片在正文中居中');
+    check(align('单图', 'center').getAttribute('aria-pressed') === 'true', '居中按钮显示选中状态');
+    const beforeFineDrag = api.getMarkdown();
+    const start = image('单图').getBoundingClientRect();
+    const fine = startDrag('单图', 'bottom-right');
+    fine('pointermove', 3);
+    const expanded = image('单图').getBoundingClientRect();
+    check(expanded.width - start.width > 1 && expanded.width - start.width < 5, '右下角小幅拖动时连续预览宽度');
+    check(Math.abs(expanded.right - start.right - (expanded.width - start.width) / 2) < 0.5, '右下角缩放保持中心且沿对角线移动');
+    check(getComputedStyle(document.querySelector('.ProseMirror p')).cursor === 'nwse-resize', '拖离角点后保持缩放光标');
+    window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}));
+    check(api.getMarkdown() === beforeFineDrag && image('单图').getBoundingClientRect().width === start.width, 'Escape 恢复拖动前的宽度');
+    const committed = startDrag('单图', 'bottom-right');
+    committed('pointermove', 3);
+    committed('pointerup', 5);
+    check(Math.abs(image('单图').getBoundingClientRect().width - start.width - 5) < 1.2, '松手时以最终指针位置保存，尺寸无跳动');
+    check(/width:[0-9]+[.][0-9]+%/.test(api.getMarkdown()), '小数百分比写入源码');
+    drag('单图', 'top-right');
+    image('竖图').click();
+    check(handles().every(handle => getComputedStyle(handle).display === 'none'), '切换图片后关闭旧手柄');
+    drag('竖图', 'top-left');
+    align('竖图', 'right').click();
+    check(position('竖图').right < 1 && position('竖图').left > 1, '拼图内单张图片靠右');
+    const updated = api.getMarkdown();
+    check(updated.includes('![横图](<横.png>)\\n![竖图](<竖.png>) <!-- width:'), '双列独立保存宽度');
+    const widths = ['单图', '竖图'].map(caption => image(caption).offsetWidth);
+    const current = await (await fetch(articlePath)).json();
+    const response = await fetch(articlePath, {method:'PUT',
+      headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf},
+      body:JSON.stringify({id:current.id,revision:current.revision,markdown:updated})});
+    if (!response.ok) throw Error('保存失败 ' + response.status);
+    const reopened = await (await fetch(articlePath)).json();
+    api.loadDocument({articleId:reopened.id,markdown:reopened.markdown,assets:reopened.assets});
+    for (const [index, caption] of ['单图', '竖图'].entries()) {
+      await image(caption).decode();
+      check(image(caption).offsetWidth === widths[index] && hasOriginalRatio(image(caption)), caption + '重新打开保留宽度');
+    }
+    const restored = position('单图');
+    check(restored.left > 1 && Math.abs(restored.left - restored.right) < 1, '重新打开后图片保持居中');
+    const preview = await (await fetch(articlePath + '/preview')).json();
+    const page = document.createElement('div');
+    page.innerHTML = preview.html;
+    for (const caption of ['单图', '竖图']) {
+      const img = page.querySelector('img[alt="' + caption + '"]');
+      check(img?.style.width === image(caption).parentElement.style.width, caption + '导出宽度与画布一致');
+    }
+    const centeredExport = page.querySelector('img[alt="单图"]');
+    check(centeredExport?.style.marginLeft === 'auto' && centeredExport?.style.marginRight === 'auto', '导出保留图片居中');
+    check(page.querySelector('img[alt="竖图"]')?.style.marginLeft === 'auto', '导出保留拼图内的图片对齐');
+    check(!preview.html.includes('object-fit:cover'), '预览没有强制裁切');
+    return JSON.stringify(failures);
+  `, [['小图.png','blue',260,130],['横.png','orange',640,300],['竖.png','green',300,640]], true);
+});
+
 test('WebKit editor commands activate exactly once per completed click', {skip:process.platform !== 'darwin'}, async t => {
   await editorProbe(t, {title:'输入测试', markdown:'## 标题\n\n正文\n\n:::quote\n引语\n---\n出处\n:::'}, `
     const $ = s => document.querySelector(s);
