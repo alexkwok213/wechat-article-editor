@@ -60,6 +60,13 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
                 }
             }
         }
+        workspace.onAccountSettings = { [weak self] in
+            guard let self else { return }
+            Task {
+                for _ in 0..<30 where self.window.attachedSheet != nil { try? await Task.sleep(nanoseconds: 50_000_000) }
+                self.accountSetup()
+            }
+        }
         workspace.onServiceError = { [weak self] message in
             self?.showFailure(message)
         }
@@ -481,6 +488,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNav
 
         let account = submenu("公众号")
         item(account, "账号与绑定…", #selector(accountFromMenu))
+        item(account, "连接方式与 IP 白名单…", #selector(accountFromMenu))
         account.addItem(.separator())
         item(account, "编辑文章封面…", #selector(menuOpenCover))
         item(account, "推文排版体检…", #selector(menuOpenPreflight), key: "k", mods: [.command, .shift])

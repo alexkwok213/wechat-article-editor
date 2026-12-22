@@ -773,7 +773,7 @@ struct ThemeMiniPreview: View {
         VStack(alignment: .leading, spacing: 3) {
             ZStack(alignment: .leading) {
                 switch theme {
-                case .garden:
+                case .html, .kazike, .garden:
                     HStack(spacing: 3) {
                         RoundedRectangle(cornerRadius: 1).fill(accent).frame(width: 2.5, height: 10)
                         RoundedRectangle(cornerRadius: 1).fill(accent.opacity(0.85)).frame(width: 28, height: 4)

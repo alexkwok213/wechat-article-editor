@@ -1860,7 +1860,7 @@ final class PagesTextView: NSTextView {
         for r in h2Rects {
             let box = r.insetBy(dx: 0, dy: -5)
             switch theme.templateId {
-            case .garden:
+            case .html, .kazike, .garden:
                 theme.accent.withAlphaComponent(0.78).setFill()
                 NSBezierPath(roundedRect: NSRect(x: box.minX, y: box.minY + 3, width: 3.5, height: max(14, box.height - 6)), xRadius: 1.5, yRadius: 1.5).fill()
             case .editorial:

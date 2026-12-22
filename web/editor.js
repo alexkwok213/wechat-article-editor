@@ -2974,7 +2974,7 @@ function bind() {
   const pane = byId('write-pane');
   let syncSelectionBar;
   writer = window.createDocumentWriter({
-    render: renderWechatArticle, options: () => ({template:chosenTheme, font:byId("font").value, layout:byId("layout").value, lineHeight:byId("lineHeight").value, paragraphGap:byId("paragraphGap").value, letterSpacing:byId("letterSpacing").value, accentColor:byId("accentColor").value, firstIndent:byId("firstIndent").value, sidePadding:byId("sidePadding").value, outputMode:byId("outputMode").value}),
+    render: renderWechatArticle, options: () => ({htmlStyle:current?.htmlStyle, template:chosenTheme, font:byId("font").value, layout:byId("layout").value, lineHeight:byId("lineHeight").value, paragraphGap:byId("paragraphGap").value, letterSpacing:byId("letterSpacing").value, accentColor:byId("accentColor").value, firstIndent:byId("firstIndent").value, sidePadding:byId("sidePadding").value, outputMode:byId("outputMode").value}),
     root: byId('doc-canvas'), source: byId('markdown'), getTitle: () => byId('title').value,
     assetUrl: reference => {
       const name = reference.replaceAll('\\', '/').split('/').at(-1);
@@ -3668,6 +3668,8 @@ function bind() {
         }
         if (/^(`{3,}|~{3,})/.test(trimmed)) { fence = trimmed.match(/^(`+|~+)/)[0]; return line; }
         if (effectPattern.test(trimmed)) { inBlock = true; return line; }
+        // Match desktop behavior: spacing changes can break Markdown asset paths and URLs.
+        if (line.includes('](')) return line;
         return line.replace(/[ \t]+$/g, '')
           .replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, '$1 $2')
           .replace(/([A-Za-z0-9])([\u4e00-\u9fff])/g, '$1 $2');

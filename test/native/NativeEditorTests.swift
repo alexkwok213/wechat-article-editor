@@ -130,6 +130,13 @@ enum NativeEditorTestRunner {
         // Ensure AppKit font/layout subsystems are initialized in headless test runs
         _ = NSApplication.shared
 
+        test("规范化保留截图文件名和链接") {
+            let refs = "![](<截屏2026-12-14 16.53.13.png>)\n[教程](https://example.org/版本2)"
+            let result = PreflightEngine.normalizeTypography("学习AI知识\n" + refs)
+            try expectEqual(result, "学习 AI 知识\n" + refs)
+            try expectEqual(PreflightEngine.normalizeTypography(result), result)
+        }
+
         // MARK: - 1. Markdown Round-Trip Codec Tests
 
         test("Markdown 标题、引用与多级有序/无序列表往返无损") {

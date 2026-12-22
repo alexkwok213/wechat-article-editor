@@ -301,3 +301,30 @@ test('static output survives reopen and duplication, previews unsaved changes an
   assert.equal(interactive.markdown, markdown);
   assert.match((await reopened.render(doc.id)).html, /<animate/);
 });
+
+test('linked Markdown uses companion styles on reopen, preserves edits and manual theme choices', async t => {
+  const {parent, studio} = await fixture(t);
+  const filePath = path.join(parent, '定稿.md');
+  await writeFile(filePath, '# 这一篇\n\n正文 **新版**\n\n| 项目 | 数值 |\n| --- | --- |\n| A | 12 |');
+  const doc = await studio.importMarkdown({filePath});
+  await writeFile(path.join(parent,'别人的.html'), '<h1>另一篇</h1><p style="color:orange">无关</p>');
+  assert.equal((await studio.get(doc.id)).template,'garden');
+  const html = '<style>article p {line-height:1.9}</style><article><h1>这一篇</h1><p style="color:#222222;background:url(https://invalid)">旧文<strong style="color:#aabbcc">原文</strong></p><table><tr><th style="background:navy">A</th></tr><tr><td style="color:blue">B</td><td style="color:red">C</td></tr></table></article>';
+  await writeFile(path.join(parent,'公众号排版.html'), html);
+  const loaded = await studio.importMarkdown({filePath});
+  assert.equal(loaded.template,'html');
+  const rendered = (await studio.render(doc.id)).html;
+  assert.match(rendered,/line-height:1.9;color:#222222/);
+  assert.match(rendered,/#aabbcc[^>]*>新版/);
+  assert.match(rendered,/background:navy/);
+  assert.match(rendered,/color:red">12/);
+  assert.doesNotMatch(rendered,/旧文|invalid|原文/);
+  assert.equal((await studio.previewChanges(loaded)).html, rendered);
+  const changed = await studio.save({...loaded, markdown:loaded.markdown.replace('新版','修改后')});
+  assert.match((await studio.render(doc.id)).html,/修改后/);
+  const manual = await studio.save({...changed, template:'garden'});
+  assert.equal((await studio.get(doc.id)).template,'garden');
+  await studio.save({...manual, template:'html'});
+  assert.equal((await studio.get(doc.id)).template,'html');
+  assert.equal(await readFile(path.join(parent,'公众号排版.html'),'utf8'),html);
+});

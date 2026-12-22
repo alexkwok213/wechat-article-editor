@@ -30,6 +30,7 @@ struct ArticleDocument: Codable {
     var digest: String?
     var markdown: String
     var template: String?
+    var htmlStyle: [String:String]?
     var font: String?
     var layout: String?
     var lineHeight: String?

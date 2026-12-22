@@ -1283,3 +1283,38 @@ test('photo stages, original captions and copied HTML retain the actual manuscri
     return JSON.stringify(errors);
   `, photos);
 });
+
+test('typography preserves screenshot filenames', {skip:process.platform !== 'darwin'}, async t => {
+  const name = '截屏2026-12-14 16.53.13.png';
+  await editorProbe(t, {title:'排版测试', markdown:'学习AI知识\n\n![](<'+name+'>)'}, `
+    const $ = s => document.querySelector(s);
+    while (!$('.ProseMirror img') || $('.workspace').inert) await new Promise(r => setTimeout(r, 20));
+    $('#preflight-open').click();
+    $('#preflight-normalize').click();
+    const md = $('#markdown').value;
+    return JSON.stringify(md.includes('学习 AI 知识') && md.includes('${name}') ? [] : [md]);
+  `, [[name,'blue']]);
+});
+
+test('embedded canvas mirrors HTML typography, caption and alternating table cells', {skip:process.platform !== 'darwin'}, async t => {
+  const markdown = '正文 **重点**\n\n![说明](<取景.png>)\n\n| 名称 | 数字 |\n| --- | --- |\n| A | 1 |\n| B | 2 |';
+  await editorProbe(t, {title:'排版', markdown}, `
+    const failures = [];
+    const css = selector => getComputedStyle(document.querySelector('.tiptap-canvas ' + selector));
+    const check = (actual, expected) => { if (actual !== expected) failures.push([actual, expected]); };
+    window.wxNativeCanvas.restyle({template:'html',htmlStyle:{p:'line-height:1.9;font-size:16px;text-align:justify',strong:'color:#aa2211'}});
+    check(css('p').textAlign,'justify');
+    check(css('strong').color,'rgb(170, 34, 17)');
+    window.wxNativeCanvas.restyle({template:'kazike'});
+    check(css('strong').color,'rgb(198, 40, 40)');
+    check(css('th').backgroundColor,'rgb(15, 35, 66)');
+    check(css('tr:nth-child(3) td').backgroundColor,'rgb(248, 250, 252)');
+    check(css('td:nth-child(2)').color,'rgb(198, 40, 40)');
+    check(css('.wx-caption-preview').display,'block');
+    check(css('.wx-caption-preview').textAlign,'center');
+    window.wxNativeCanvas.restyle({template:'garden'});
+    check(css('.wx-caption-preview').display,'none');
+    check(css('strong').color,'rgb(33, 97, 83)');
+    return JSON.stringify(failures);
+  `, true, true);
+});

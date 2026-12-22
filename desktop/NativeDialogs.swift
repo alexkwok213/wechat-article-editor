@@ -184,7 +184,7 @@ enum PreflightEngine {
         if chars >= 19500 {
             items.append(PreflightItem(level: .error, message: "正文字符数 \(chars)，已接近或超过微信 20,000 字符上限。"))
         } else {
-            items.append(PreflightItem(level: .ok, message: "正文字符数正常（\(chars) / 20,000 字符）。"))
+            items.append(PreflightItem(level: .ok, message: "原稿 \(chars) 字符，上传时另计排版和图片链接。"))
         }
 
         let extCount = convertExternalLinksToFootnotes(markdown).count
@@ -294,6 +294,8 @@ enum PreflightEngine {
                 inBlock = true
                 return line
             }
+            // Keep Markdown destinations intact, including filenames with spaces or nested parentheses.
+            if line.contains("](") { return line }
             var s = line.replacingOccurrences(of: #"[ \t]+$"#, with: "", options: .regularExpression)
             s = s.replacingOccurrences(of: #"([\u4e00-\u9fff])([A-Za-z0-9])"#, with: "$1 $2", options: .regularExpression)
             s = s.replacingOccurrences(of: #"([A-Za-z0-9])([\u4e00-\u9fff])"#, with: "$1 $2", options: .regularExpression)
@@ -816,6 +818,14 @@ struct PublishSheet: View {
                             .background(RoundedRectangle(cornerRadius: 10).fill(PagesTheme.cardFill))
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(PagesTheme.hairline, lineWidth: 0.75))
 
+                            HStack {
+                                Text(WechatRoute.load().label).font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Button("连接方式与 IP 白名单…") {
+                                    dismiss()
+                                    model.onAccountSettings?()
+                                }.buttonStyle(.link).controlSize(.small).disabled(model.isSyncingDraft)
+                            }
                             if let msg = model.remoteStatus?.message, !msg.isEmpty {
                                 Text(msg)
                                     .font(.caption)
@@ -858,6 +868,10 @@ struct PublishSheet: View {
 
             Divider().opacity(0.5)
 
+            if model.remoteStatus?.state == "failed", let reason = model.remoteStatus?.message {
+                Text(reason).font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.top, 8)
+            }
             // Bottom Press Room Action Bar
             HStack(spacing: 10) {
                 Button("复制微信富文本", systemImage: "doc.on.doc") {

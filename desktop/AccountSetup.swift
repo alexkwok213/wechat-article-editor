@@ -9,10 +9,32 @@ struct BindingIssue: LocalizedError {
     var errorDescription: String? { text }
 }
 
-private final class NoCredentialRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
+struct WechatRoute: Codable {
+    var mode: String?
+    var ssh: String?
+    var savedSSH: String?
+
+    static var file: URL { AccountBinding.config.deletingLastPathComponent().appendingPathComponent("wechat-egress.json") }
+    static func load() -> WechatRoute {
+        guard FileManager.default.fileExists(atPath: file.path) else { return WechatRoute(mode: "direct") }
+        guard let data = try? Data(contentsOf: file), let value = try? JSONDecoder().decode(Self.self, from: data),
+              (value.mode == "direct" && value.ssh == nil) || ((value.mode == "ssh" || value.mode == nil) && value.ssh != nil)
+        else { return WechatRoute(mode: "invalid") }
+        return value
+    }
+    var label: String {
+        if mode == "invalid" { return "连接配置异常" }
+        if let ssh { return "自有服务器 · " + String(ssh.split(separator: "@").last ?? "") }
+        return "本机直连"
+    }
+    func save() throws {
+        let path = Self.file
+        let manager = FileManager.default
+        try manager.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let temp = path.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: temp) }
+        guard manager.createFile(atPath: temp.path, contents: try JSONEncoder().encode(self), attributes: [.posixPermissions: 0o600]),
+              rename(temp.path, path.path) == 0 else { throw BindingIssue(text: "无法保存连接设置，请检查配置目录权限。") }
     }
 }
 
@@ -104,31 +126,37 @@ enum AccountBinding {
         }
     }
 
-    static func verify(id: String, secret: String) async throws {
-        var request = URLRequest(url: URL(string: "https://api.weixin.qq.com/cgi-bin/stable_token")!)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 18
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "grant_type": "client_credential", "appid": id, "secret": secret, "force_refresh": false
-        ])
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.urlCache = nil
-        let session = URLSession(configuration: config, delegate: NoCredentialRedirects(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw BindingIssue(text: "没有收到微信的有效响应，请检查网络后重试。")
+    static func probe(_ fields: [String:String]) throws -> [String:Any] {
+        guard let root = Bundle.main.resourceURL else { throw BindingIssue(text: "无法定位内置连接工具。") }
+        let task = Process(), input = Pipe(), output = Pipe()
+        task.executableURL = root.appendingPathComponent("runtime/bin/node")
+        task.arguments = [root.appendingPathComponent("editor/lib/connection-check.mjs").path]
+        task.environment = ["PATH":"/usr/bin:/bin:/usr/sbin:/sbin", "HOME":NSHomeDirectory()]
+        task.standardInput = input
+        task.standardOutput = output
+        task.standardError = FileHandle.nullDevice
+        try task.run()
+        try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: fields))
+        try input.fileHandleForWriting.close()
+        let result = output.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        guard task.terminationStatus == 0, let object = try? JSONSerialization.jsonObject(with: result) as? [String:Any],
+              object["failed"] == nil else {
+            throw BindingIssue(text: fields["ssh"] == nil ? "连接失败，请检查本机网络后重试。" : "连接失败。请确认已在本机信任服务器指纹，可用默认 SSH 密钥登录并转发微信请求。")
         }
-        if let code = payload["errcode"] as? Int, code != 0 {
-            throw refused(code: code, message: payload["errmsg"] as? String ?? "")
-        }
-        guard let token = payload["access_token"] as? String, !token.isEmpty else {
-            throw BindingIssue(text: "微信没有返回连接凭据，请稍后重试。")
-        }
+        return object
     }
+
+    static func verify(id: String, secret: String, route: WechatRoute) throws {
+        var fields = ["id": id, "secret": secret]
+        fields["ssh"] = route.ssh
+        let payload = try probe(fields)
+        if let code = payload["code"] as? Int {
+            throw refused(code: code, message: "invalid ip " + (payload["ip"] as? String ?? ""))
+        }
+        guard payload["ok"] as? Bool == true else { throw BindingIssue(text: "微信未确认连接，请稍后再试。") }
+    }
+
 }
 
 // The desktop service and the bundled CLI share a cache keyed by the complete AppID.
@@ -217,17 +245,149 @@ final class AccountSetup: NSObject, NSTextFieldDelegate {
     private let manage = NSButton()
     private let refresh = NSButton()
 
+    private let routePicker = NSSegmentedControl(labels: ["本机直连", "自有服务器"], trackingMode: .selectOne, target: nil, action: nil)
+    private let serverRow = NSStackView()
+    private let host = NSTextField()
+    private let user = NSTextField()
+    private let routeTip = NSTextField(wrappingLabelWithString: "")
+    private let activeRoute = NSTextField(labelWithString: "")
+    private let lookup = NSButton()
+    private let ipLabel = NSTextField(labelWithString: "")
+    private var stored = WechatRoute.load()
+
+    private func buildRoute(_ stack: NSStackView, width: CGFloat) {
+        let box = NSStackView()
+        box.orientation = .vertical
+        box.alignment = .leading
+        box.spacing = 8
+        let heading = NSStackView()
+        let title = NSTextField(labelWithString: "连接方式与 IP 白名单")
+        title.font = .boldSystemFont(ofSize: 13)
+        heading.addArrangedSubview(title)
+        heading.addArrangedSubview(NSView())
+        let platform = NSButton(title: "微信开发者平台 ↗", target: self, action: #selector(openPlatform))
+        platform.isBordered = false
+        platform.contentTintColor = .linkColor
+        heading.addArrangedSubview(platform)
+        box.addArrangedSubview(heading)
+        routePicker.target = self
+        routePicker.action = #selector(routeChanged)
+        routePicker.segmentDistribution = .fillEqually
+        routePicker.selectedSegment = stored.ssh == nil ? 0 : 1
+        box.addArrangedSubview(routePicker)
+        let parts = (stored.ssh ?? stored.savedSSH ?? "").components(separatedBy: "@")
+        if parts.count == 2 { user.stringValue = parts[0]; host.stringValue = parts[1] }
+        host.placeholderString = "服务器公网 IPv4"
+        user.placeholderString = "SSH 用户名"
+        host.setAccessibilityLabel("服务器公网 IPv4")
+        user.setAccessibilityLabel("SSH 用户名")
+        user.delegate = self
+        host.delegate = self
+        serverRow.addArrangedSubview(host)
+        serverRow.addArrangedSubview(user)
+        host.widthAnchor.constraint(equalTo: serverRow.widthAnchor, multiplier: 0.58).isActive = true
+        box.addArrangedSubview(serverRow)
+        let ipRow = NSStackView()
+        ipLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        ipLabel.isSelectable = true
+        ipRow.addArrangedSubview(ipLabel)
+        ipRow.addArrangedSubview(NSView())
+        lookup.title = "检测公网 IP"
+        lookup.target = self
+        lookup.action = #selector(lookupIP)
+        lookup.bezelStyle = .rounded
+        ipRow.addArrangedSubview(lookup)
+        copyButton.title = "复制 IP"
+        copyButton.bezelStyle = .rounded
+        copyButton.target = self
+        copyButton.action = #selector(copyIP)
+        ipRow.addArrangedSubview(copyButton)
+        box.addArrangedSubview(ipRow)
+        for field in [activeRoute, routeTip] {
+            field.font = .systemFont(ofSize: 12)
+            field.textColor = .secondaryLabelColor
+            box.addArrangedSubview(field)
+        }
+        for view in [heading,routePicker,serverRow,ipRow,routeTip,activeRoute] as [NSView] {
+            view.widthAnchor.constraint(equalToConstant: width).isActive = true
+        }
+        stack.addArrangedSubview(box)
+        updateRoute()
+    }
+
+    private func updateRoute() {
+        let remote = routePicker.selectedSegment == 1
+        serverRow.isHidden = !remote
+        lookup.isHidden = remote
+        let address = host.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        var ipv4 = in_addr()
+        detectedIP = remote && inet_pton(AF_INET, address, &ipv4) == 1 ? address : nil
+        copyButton.title = "复制 IP"
+        copyButton.isHidden = detectedIP == nil
+        ipLabel.stringValue = remote ? "服务器地址  " + (detectedIP ?? "待填写") : "本机公网 IP  待检测"
+        activeRoute.stringValue = "当前生效 · " + stored.label
+        routeTip.stringValue = remote
+            ? "通过 SSH 22 端口连接，使用本机默认密钥。请先确认主机指纹，建议使用专用账号。白名单以微信验证时返回的出口 IP 为准。"
+            : "检测时仅向 ipify.org 查询公网 IP。换网络或代理后地址可能变化，白名单以微信验证结果为准。"
+    }
+
+    @objc private func routeChanged() {
+        updateRoute()
+        message.textColor = .secondaryLabelColor
+        message.stringValue = "验证成功后应用新设置，关闭窗口可放弃未保存的更改。"
+        updateAction()
+        panel.setContentSize(panel.contentView!.fittingSize)
+    }
+
+    private func selection() throws -> WechatRoute {
+        if routePicker.selectedSegment == 0 { return WechatRoute(mode: "direct", savedSSH: stored.ssh ?? stored.savedSSH) }
+        let address = host.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let login = user.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        var ip = in_addr()
+        guard inet_pton(AF_INET, address, &ip) == 1 else { throw BindingIssue(text: "请填写服务器的公网 IPv4 地址。") }
+        guard login.range(of: "^[a-z_][a-z0-9_-]{0,31}$", options: .regularExpression) != nil
+        else { throw BindingIssue(text: "请填写有效的 SSH 用户名。") }
+        return WechatRoute(mode: "ssh", ssh: login + "@" + address)
+    }
+
+    @objc private func lookupIP() {
+        enableControls(false)
+        detectedIP = nil
+        copyButton.isHidden = true
+        ipLabel.stringValue = "正在检测公网 IP…"
+        message.textColor = .secondaryLabelColor
+        message.stringValue = "仅查询地址，不会切换连接方式。"
+        Task {
+            do {
+                let ip = try await Task.detached {
+                    guard let ip = try AccountBinding.probe(["lookup":"1"])["ip"] as? String else { throw BindingIssue(text:"未能检测到公网 IP。") }
+                    return ip
+                }.value
+                detectedIP = ip
+                ipLabel.stringValue = "参考公网 IP  " + ip
+                copyButton.title = "复制 IP"
+                copyButton.isHidden = false
+            } catch {
+                ipLabel.stringValue = "检测不可用"
+                message.stringValue = "可直接验证微信连接。若白名单缺少当前地址，将显示微信返回的 IP。"
+            }
+            enableControls(true)
+            updateAction()
+            panel.setContentSize(panel.contentView!.fittingSize)
+        }
+    }
+
     private func build() {
         panel.title = "公众号设置"
         panel.styleMask = [.titled]
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .centerX
-        stack.spacing = 14
+        stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 26, left: 24, bottom: 18, right: 24)
         panel.contentView = stack
         panel.backgroundColor = .windowBackgroundColor
-        let width: CGFloat = 348
+        let width: CGFloat = 410
         identity.orientation = .vertical
         identity.alignment = .centerX
         identity.spacing = 6
@@ -265,8 +425,7 @@ final class AccountSetup: NSObject, NSTextFieldDelegate {
             title.font = .systemFont(ofSize: 21, weight: .semibold)
             credentials.addArrangedSubview(title)
         }
-        label("用管理员微信扫码登录开发者平台，在「我的业务与服务」选中公众号，进入「基础信息 → 开发密钥」。首次使用可按提示启用密钥。重置密钥会影响已接入的其他服务。")
-        credentials.addArrangedSubview(NSButton(title: "打开微信开发者平台", target: self, action: #selector(openPlatform)))
+        label("请从微信开发者平台的「基础信息 → 开发密钥」复制凭据。重置密钥可能影响其他服务。")
         label("AppID", bold: true)
         appID.stringValue = saved ?? ""
         appID.placeholderString = "wx 开头的 18 位开发者 ID"
@@ -278,6 +437,7 @@ final class AccountSetup: NSObject, NSTextFieldDelegate {
         credentials.addArrangedSubview(secret)
         for field in [appID, secret] { field.widthAnchor.constraint(equalToConstant: width).isActive = true }
         stack.addArrangedSubview(credentials)
+        buildRoute(stack, width: width)
         let rows = NSStackView()
         rows.orientation = .vertical
         rows.alignment = .leading
@@ -323,12 +483,6 @@ final class AccountSetup: NSObject, NSTextFieldDelegate {
         message.isSelectable = true
         stack.addArrangedSubview(message)
         message.widthAnchor.constraint(equalToConstant: width).isActive = true
-        copyButton.title = "复制白名单 IP"
-        copyButton.bezelStyle = .rounded
-        copyButton.target = self
-        copyButton.action = #selector(copyIP)
-        stack.addArrangedSubview(copyButton)
-        copyButton.isHidden = true
         let footer = NSStackView()
         let spacer = NSView()
         footer.addArrangedSubview(spacer)
@@ -361,12 +515,12 @@ final class AccountSetup: NSObject, NSTextFieldDelegate {
 
     @objc private func toggleCredentials() {
         credentials.isHidden.toggle()
+        identity.isHidden = !credentials.isHidden
         manage.title = credentials.isHidden ? "管理绑定" : "收起设置"
         refresh.isHidden = !credentials.isHidden
         appID.stringValue = saved ?? ""
         secret.stringValue = ""
-        detectedIP = nil
-        copyButton.isHidden = true
+        updateRoute()
         message.textColor = .secondaryLabelColor
         if credentials.isHidden { displayAccount() } else {
             message.stringValue = "切换公众号时，请填写新账号的 AppID 和 AppSecret。"
@@ -377,13 +531,12 @@ final class AccountSetup: NSObject, NSTextFieldDelegate {
     }
 
     private func enableControls(_ enabled: Bool) {
-        for control: NSControl in [action, refresh, manage, closeButton, appID, secret] { control.isEnabled = enabled }
+        for control: NSControl in [action, refresh, manage, closeButton, appID, secret, user, host, routePicker, lookup, copyButton] { control.isEnabled = enabled }
     }
 
     @objc private func refreshProfile() {
         guard let id = saved else { return }
         enableControls(false)
-        copyButton.isHidden = true
         message.textColor = .secondaryLabelColor
         message.stringValue = "正在读取微信账号资料…"
         Task {
@@ -396,13 +549,16 @@ final class AccountSetup: NSObject, NSTextFieldDelegate {
                 onSaved?()
             } catch { showIssue(error) }
             enableControls(true)
+            updateAction()
             panel.setContentSize(panel.contentView!.fittingSize)
         }
     }
 
     func controlTextDidChange(_ obj: Notification) {
-        detectedIP = nil
-        copyButton.isHidden = true
+        if let field = obj.object as? NSTextField, field === host || field === user {
+            routeChanged()
+            return
+        }
         message.stringValue = "验证时只连接微信官方接口。"
         message.textColor = .secondaryLabelColor
         updateAction()
@@ -410,7 +566,9 @@ final class AccountSetup: NSObject, NSTextFieldDelegate {
 
     private func updateAction() {
         let same = appID.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == saved
-        action.title = same && secret.stringValue.isEmpty ? "验证连接" : "验证并保存绑定"
+        let changed = (try? selection().ssh) != stored.ssh || stored.mode == "invalid" || (routePicker.selectedSegment == 1 && stored.ssh == nil)
+        action.title = same && secret.stringValue.isEmpty ? (changed ? "验证并应用连接方式" : "验证微信连接") : "验证并保存绑定"
+        refresh.isEnabled = action.isEnabled && !changed
         closeButton.keyEquivalent = "\u{1b}"
         action.keyEquivalent = credentials.isHidden ? "" : "\r"
         panel.defaultButtonCell = (credentials.isHidden ? closeButton.cell : action.cell) as? NSButtonCell
@@ -439,23 +597,27 @@ final class AccountSetup: NSObject, NSTextFieldDelegate {
         guard AccountBinding.validID(id) else { return showIssue(BindingIssue(text: "AppID 应为 wx 开头、共 18 位，请从公众号的 AppID 一行复制。")) }
         guard !entered.isEmpty || id == saved else { return showIssue(BindingIssue(text: "请为这个公众号输入 AppSecret。")) }
         guard entered.isEmpty || (AccountBinding.validSecret(entered) && entered != id) else { return showIssue(BindingIssue(text: "请核对 AppSecret 一栏的开发者密码。")) }
+        let route: WechatRoute
+        do { route = try selection() } catch { showIssue(error); return }
         enableControls(false)
-        copyButton.isHidden = true
         message.textColor = .secondaryLabelColor
-        message.stringValue = "正在验证微信连接…"
+        message.stringValue = "正在验证 · " + route.label
         Task {
             do {
                 try await Task.detached {
                     let value = try entered.isEmpty ? AccountBinding.readSecret(id: id) : entered
-                    try await AccountBinding.verify(id: id, secret: value)
+                    try AccountBinding.verify(id: id, secret: value, route: route)
                     if !entered.isEmpty { try AccountBinding.save(id: id, secret: value) }
+                    try route.save()
                 }.value
+                stored = route
+                activeRoute.stringValue = "当前生效 · " + route.label
                 saved = id
                 secret.stringValue = ""
                 secret.placeholderString = "留空验证已绑定账号，或输入新密钥"
                 displayAccount()
                 message.textColor = .systemGreen
-                message.stringValue = entered.isEmpty ? "微信已确认连接。可以关闭此窗口，在编辑器中同步草稿。" : "微信已确认连接，绑定已保存。"
+                message.stringValue = "微信已确认连接，设置已保存。同步草稿将使用" + route.label + "。"
                 onSaved?()
                 if !entered.isEmpty || AccountProfile.cached(id) == nil { refreshProfile(); return }
             } catch {
@@ -471,8 +633,11 @@ final class AccountSetup: NSObject, NSTextFieldDelegate {
         let issue = error as? BindingIssue
         message.textColor = .systemRed
         message.stringValue = issue?.text ?? (error is URLError ? "连接微信超时或网络不可用，请稍后再试。" : "操作未完成。请检查本机钥匙串和配置目录的访问权限。")
-        detectedIP = issue?.ip
-        copyButton.title = "复制白名单 IP"
+        if let ip = issue?.ip {
+            detectedIP = ip
+            ipLabel.stringValue = "微信识别的出口 IP  " + ip
+            copyButton.title = "复制 IP"
+        }
         copyButton.isHidden = detectedIP == nil
         panel.setContentSize(panel.contentView!.fittingSize)
     }

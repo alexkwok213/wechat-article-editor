@@ -912,6 +912,7 @@ body:has(.wx-image-sizing[data-resize-cursor="nesw"]) :is(#page-scroll, .tiptap-
 .wx-image-align span:nth-child(2) { width:8px; }
 .wx-image-align:hover { background:#efefe9; }
 .wx-image-align[aria-pressed="true"] { color:#125743; background:#e1eee7; }
+.wx-caption-preview { display:none; }
 .wx-image-caption {
   display:block; width:100%; margin-top:7px; padding:3px 4px; border:0; border-radius:4px;
   background:transparent; color:#596c63; font-size:13px; line-height:1.6;

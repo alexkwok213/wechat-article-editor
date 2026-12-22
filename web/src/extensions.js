@@ -478,7 +478,11 @@ export function createWechatImage(assetOpt) {
           }
         });
 
-        dom.append(img, caption);
+        const label = document.createElement('span');
+        label.className = 'wx-caption-preview';
+        label.textContent = caption.value;
+        label.addEventListener('click', () => caption.focus());
+        dom.append(img, caption, label);
         const imageEditor = addImageEditor(img, dom, {
           actions,
           onSelect: () => selectImageBlock(editor, getPos),
@@ -493,6 +497,10 @@ export function createWechatImage(assetOpt) {
           const width = imageWidth(attrs.width);
           imageEditor.frame.style.width = width ? width + '%' : '';
           imageEditor.setAlignment(attrs.imageAlign);
+          dom.toggleAttribute('data-explicit-placement', !!attrs.imageAlign);
+          label.textContent = attrs.caption || '';
+          label.toggleAttribute('data-prefixed', label.textContent.startsWith('▲'));
+          label.style.textAlign = attrs.textAlign || attrs.imageAlign || '';
           caption.style.textAlign = attrs.textAlign || attrs.imageAlign || '';
         }
         applyLayout(node.attrs);

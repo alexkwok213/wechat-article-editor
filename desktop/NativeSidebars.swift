@@ -1089,7 +1089,7 @@ struct NativeRightInspector: View {
                 }
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
-                    ForEach(WechatThemePreset.allCases) { theme in
+                    ForEach(WechatThemePreset.allCases.filter { $0 != .html || model.currentDoc.htmlStyle != nil }) { theme in
                         let active = (model.currentDoc.template ?? "garden") == theme.rawValue
                         Button {
                             model.currentDoc.template = theme.rawValue

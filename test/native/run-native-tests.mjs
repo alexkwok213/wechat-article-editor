@@ -14,6 +14,7 @@ try {
   writeFileSync(catalogFile, JSON.stringify(catalog), 'utf8');
 
   const sources = [
+    'desktop/AccountSetup.swift',
     'desktop/WechatMarkdownCodec.swift',
     'desktop/PagesTextView.swift',
     'desktop/WebCanvasView.swift',

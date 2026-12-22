@@ -123,6 +123,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var showBlueprintSheet: Bool = false
     @Published var hasExternalConflict: Bool = false
 
+    var onAccountSettings: (() -> Void)?
     var onServiceReady: (() -> Void)?
     var onServiceError: ((String) -> Void)?
     var onExportTextFile: ((String, String) -> Void)?
@@ -281,6 +282,7 @@ final class WorkspaceModel: ObservableObject {
 
     var webRenderOptions: [String: Any] {
         [
+            "htmlStyle": currentDoc.htmlStyle ?? [:],
             "template": currentDoc.template ?? WechatThemePreset.garden.rawValue,
             "accentColor": currentDoc.accentColor ?? "",
             "font": currentDoc.font ?? WechatFontId.pingfang.rawValue,
@@ -393,7 +395,11 @@ final class WorkspaceModel: ObservableObject {
             let imported = try await backend.importMarkdown(filePath: url.path, author: currentDoc.author)
             searchQuery = ""
             articles = (try? await backend.listArticles()) ?? articles
-            await openArticle(id: imported.id)
+            if currentDoc.id == imported.id {
+                await refreshExternalChanges()
+            } else {
+                await openArticle(id: imported.id)
+            }
             let imgCount = imported.assets?.count ?? 0
             showToast("已导入「\(imported.title)」（含 \(imgCount) 张配图）")
         } catch {
@@ -503,6 +509,12 @@ final class WorkspaceModel: ObservableObject {
         guard !Task.isCancelled, currentDoc.id == id, currentDoc.revision == revision, editGeneration == generation,
               !hasUnsavedChanges, !isSaving, !isUploadingImageRow, !editor.isDirty, !hasExternalConflict else { return }
         if latest.revision == revision {
+            if latest.htmlStyle != currentDoc.htmlStyle || latest.template != currentDoc.template {
+                currentDoc.htmlStyle = latest.htmlStyle
+                currentDoc.template = latest.template
+                refreshPreviewIfVisible()
+                saveStatus = articleSavedStatus
+            }
             if latest.sourceUnavailable != currentDoc.sourceUnavailable {
                 currentDoc.sourceUnavailable = latest.sourceUnavailable
                 saveStatus = articleSavedStatus
@@ -516,6 +528,7 @@ final class WorkspaceModel: ObservableObject {
 
     private var articleSavedStatus: String {
         if currentDoc.sourceUnavailable == true { return "原 Markdown 暂不可用" }
+        if currentDoc.template == "html", currentDoc.htmlStyle != nil { return "已关联 Markdown 和 HTML 排版" }
         return currentDoc.source != nil ? "已关联原 Markdown" : "已保存到本机"
     }
 
@@ -1510,6 +1523,7 @@ final class WorkspaceModel: ObservableObject {
             remoteStatus = res
             showToast(res.message ?? "已同步到微信公众号草稿箱")
         } catch {
+            remoteStatus = WechatActionResult(state: "failed", message: "同步失败：\(error.localizedDescription)", revision: currentDoc.revision, mediaId: nil, canRetryNonPublic: nil, recovery: nil)
             showToast("同步失败：\(error.localizedDescription)")
         }
     }

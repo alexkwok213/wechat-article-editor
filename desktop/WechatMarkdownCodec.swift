@@ -89,6 +89,7 @@ enum WechatFontId: String, CaseIterable, Identifiable {
 }
 
 enum WechatThemePreset: String, CaseIterable, Identifiable {
+    case html, kazike
     case garden = "garden"
     case editorial = "editorial"
     case brief = "brief"
@@ -102,6 +103,8 @@ enum WechatThemePreset: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
+        case .html: return "同目录 HTML"
+        case .kazike: return "卡兹克短句标红版"
         case .garden: return "青绿手记"
         case .editorial: return "人文杂志"
         case .brief: return "研究简报"
@@ -115,6 +118,8 @@ enum WechatThemePreset: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
+        case .html: return "跟随原稿旁的 HTML 排版"
+        case .kazike: return "红色重点 · 深蓝表头"
         case .garden: return "左竖线标题 · 浅绿引文"
         case .editorial: return "底部细线标题 · 暖白引文"
         case .brief: return "顶部粗线色块 · 章节分明"
@@ -128,7 +133,7 @@ enum WechatThemePreset: String, CaseIterable, Identifiable {
 
     var h2HasLeftPadding: Bool {
         switch self {
-        case .garden, .brief, .tech, .violet, .coral: return true
+        case .html, .kazike, .garden, .brief, .tech, .violet, .coral: return true
         case .editorial, .amber, .ink: return false
         }
     }
@@ -137,6 +142,8 @@ enum WechatThemePreset: String, CaseIterable, Identifiable {
         let light: NSColor
         let dark: NSColor
         switch self {
+        case .html, .kazike:
+            light = NSColor(wxHex: "#c62828")!; dark = NSColor(wxHex: "#ff8080")!
         case .garden:
             light = NSColor(wxHex: "#216153")!; dark = NSColor(wxHex: "#4fb39d")!
         case .editorial:
@@ -160,6 +167,7 @@ enum WechatThemePreset: String, CaseIterable, Identifiable {
     var inkColor: NSColor {
         let light: NSColor
         switch self {
+        case .html, .kazike: light = NSColor(wxHex: "#2b2b2b")!
         case .garden: light = NSColor(wxHex: "#293d37")!
         case .editorial: light = NSColor(wxHex: "#332c2d")!
         case .brief: light = NSColor(wxHex: "#243549")!
@@ -177,6 +185,8 @@ enum WechatThemePreset: String, CaseIterable, Identifiable {
         let light: NSColor
         let dark: NSColor
         switch self {
+        case .html, .kazike:
+            light = NSColor(wxHex: "#fff5f5")!; dark = NSColor(wxHex: "#382529")!
         case .garden:
             light = NSColor(wxHex: "#edf5ee")!; dark = NSColor(srgbRed: 0.14, green: 0.21, blue: 0.19, alpha: 1.0)
         case .editorial:

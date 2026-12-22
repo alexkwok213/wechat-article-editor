@@ -66,7 +66,7 @@ cp "$toolchain/bin/node" "$resources/runtime/bin/"
 cp "$toolchain/LICENSE" "$resources/runtime/"
 # Only distributable resources enter the app, never a working project directory.
 cp package.json package-lock.json cli.mjs mcp.mjs server.mjs AI调用.md 配置公众号.command "$editor/"
-cp lib/{article,article-templates,effects,paragraph-styles,profile,runtime,studio,wechat}.mjs "$editor/lib/"
+cp lib/{connection-check,wechat-egress,html-style,html-import,article,article-templates,effects,paragraph-styles,profile,runtime,studio,wechat}.mjs "$editor/lib/"
 cp web/{index.html,canvas.html,canvas.css,canvas.js,template-photo.svg,editor.js,editor.css,doc-model.js,doc-view.js} "$editor/web/"
 "$project/node_modules/.bin/esbuild" web/src/writer.js --bundle --minify --format=iife --target=es2022 --outfile="$editor/web/dist/writer.js"
 cp desktop/{service.mjs,guide.css,使用指南.md} "$editor/desktop/"

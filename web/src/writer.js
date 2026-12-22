@@ -1,5 +1,6 @@
 'use strict';
 
+import { publicationStyle, cellCSS } from '../../lib/html-style.mjs';
 import { Editor, Extension, markInputRule } from '@tiptap/core';
 import { closeHistory } from '@tiptap/pm/history';
 import { EditorState, NodeSelection, TextSelection } from '@tiptap/pm/state';
@@ -25,6 +26,8 @@ import {
 } from './extensions.js';
 
 const THEME_TOKENS = {
+  html: { accent:'#c62828', ink:'#2b2b2b', tint:'#fff5f5' },
+  kazike: { accent:'#c62828', ink:'#2b2b2b', tint:'#fff5f5' },
   garden: { accent: '#216153', ink: '#293d37', tint: '#edf5ee' },
   editorial: { accent: '#843c45', ink: '#332c2d', tint: '#faf1ed' },
   brief: { accent: '#214975', ink: '#243549', tint: '#edf3f9' },
@@ -173,6 +176,37 @@ window.createDocumentWriter = function ({
         const rules = [['h2', 'h2'], [':is(h3,h4,h5,h6)', 'h3'], ['blockquote', 'blockquote']].map(([selector, tag]) =>
           `.tiptap-canvas > ${selector} { ${section.querySelector(tag).style.cssText} }`
         );
+        const design = publicationStyle(opts);
+        if (design) {
+          const add = (selector, css) => {
+            if (css) rules.push(`.tiptap-canvas ${selector} { ${css} }`);
+          };
+          add('> p', p.style.cssText);
+          if (!customAccent) add('strong', design.strong);
+          for (const tag of ['ul','ol','li','hr']) add(tag, design[tag]);
+          add('> .wx-image-node', design.figure);
+          add('> .wx-image-node .wx-image-sizing img', 'box-sizing:border-box;box-shadow:none;' + (design.img || ''));
+          if (/margin:0(?:px)? auto/.test(design.img) || /text-align:center/.test(design.figure))
+            add('> .wx-image-node:not([data-explicit-placement]) .wx-image-sizing', 'margin-inline:auto');
+          add('.wx-caption-preview:not(:empty)', 'display:block;cursor:text;white-space:normal;' + (design.figcaption || ''));
+          add('.wx-image-caption:not(:placeholder-shown):not(:focus)', 'position:absolute;width:1px;height:1px;opacity:0');
+          add('.wx-image-caption:focus + .wx-caption-preview', 'display:none');
+          if (design.prefix) add('.wx-caption-preview:not(:empty):not([data-prefixed])::before', 'content:"▲ "');
+          if (design.table) {
+            add('table', 'table-layout:auto;margin:0;' + design.table + ';' + (design.wrap || ''));
+            add('table :is(th,td)', 'min-width:0;vertical-align:middle');
+            add('table :is(th,td) p', 'text-align:inherit;font:inherit;color:inherit;letter-spacing:inherit');
+            // Tiptap puts the header and data rows in the same tbody.
+            for (let row=0; row<3; row++) {
+              const tag = row ? 'td' : 'th';
+              const tr = row === 0 ? 'tr' : row === 1 ? 'tr:nth-child(even)' : 'tr:nth-child(odd)';
+              for (let i=0; i<32; i++) {
+                const css = cellCSS(design,row,i);
+                if (css) add(`table ${tr} ${tag}:nth-child(${i+1})`, css);
+              }
+            }
+          }
+        }
         const selectors = {paragraph:'p:not([data-paragraph-style])', quote:'blockquote', codeblock:'pre'};
         for (const [id, rule] of Object.entries(styledRules || {})) {
           const selector = '.tiptap-canvas > ' + (rule.name ? `p[data-paragraph-style="${id}"]` : selectors[id] || id);

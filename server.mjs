@@ -20,6 +20,7 @@ const resources = new Map([
   ['/effects.mjs', ['lib/effects.mjs', 'text/javascript; charset=utf-8']],
   ['/lib/effects.mjs', ['lib/effects.mjs', 'text/javascript; charset=utf-8']],
   ['/paragraph-styles.mjs', ['lib/paragraph-styles.mjs', 'text/javascript; charset=utf-8']],
+  ['/html-style.mjs', ['lib/html-style.mjs', 'text/javascript; charset=utf-8']],
   ['/article.mjs', ['lib/article.mjs', 'text/javascript; charset=utf-8']],
   ['/article-templates.mjs', ['lib/article-templates.mjs', 'text/javascript; charset=utf-8']],
   ['/doc-model.js', ['web/doc-model.js', 'text/javascript; charset=utf-8']],

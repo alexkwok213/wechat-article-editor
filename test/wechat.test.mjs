@@ -491,3 +491,20 @@ test('draft readback compares each interactive background photo after WeChat rew
   assert.equal(f.count('draft/add'), 1);
   assert.equal(f.count('media/uploadimg'), 3);
 });
+
+test('draft upload preserves GIF animation and fits the image limit without rewriting the asset', async t => {
+  const f = await fixture(t);
+  const original = await sharp(randomBytes(640*400*3*4), {raw:{width:640,height:1600,pageHeight:400,channels:3}})
+    .gif({delay:[100,200,300,400],loop:0,effort:1}).toBuffer();
+  assert.ok(original.length >= 1024*1024);
+  const html = '<img src="data:image/gif;base64,' + original.toString('base64') + '">';
+  f.rendered.html = html;
+  await f.client().draft('one');
+  const upload = f.calls.find(call => call.route === 'media/uploadimg').body.get('media');
+  assert.equal(upload.type, 'image/gif');
+  assert.ok(upload.size < 1024*1024);
+  const m = await sharp(Buffer.from(await upload.arrayBuffer())).metadata();
+  assert.equal(m.pages, 4);
+  assert.deepEqual(m.delay,[100,200,300,400]);
+  assert.equal(f.rendered.html, html);
+});

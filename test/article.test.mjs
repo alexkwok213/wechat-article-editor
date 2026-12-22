@@ -267,3 +267,15 @@ test('the moving title dot follows a repeating return path and disappears in sta
   assert.match(fixed, /周末散步/);
   assert.doesNotMatch(fixed, /<svg/);
 });
+
+test('compact upload shares repeated paragraph formatting without crossing a table', () => {
+  const group = Array.from({length:80},(_,i) => '第'+i+'段 **重点**').join('\n\n');
+  const body = [group,'| A | B |\n| --- | --- |\n| 1 | 2 |',group].join('\n\n');
+  const normal = renderWechatArticle(body, undefined, {template:'kazike'}).html;
+  const compact = renderWechatArticle(body, undefined, {template:'kazike',compactUpload:true}).html;
+  assert.ok(normal.length > 20000 && compact.length < 20000);
+  assert.equal(compact.replace(/<[^>]*>/g,''),normal.replace(/<[^>]*>/g,''));
+  assert.equal(compact.match(/text-align:justify/g).length,2);
+  assert.match(compact, /<\/p><\/section><section[^>]*><table/);
+  assert.equal(compact.match(/<p style="margin:0 0 18px">/g).length,160);
+});
